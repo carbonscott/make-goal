@@ -12,9 +12,12 @@ slug=${1:-}; mode=${2:-}
 [ -n "$slug" ] || { echo "usage: launch-tmux.sh <slug> [permission-mode]" >&2; exit 1; }
 contract=".goal/$slug.json"
 goal="/goal work until all done_when conditions are met in @$contract"
-fallback() { echo "Start it yourself instead: run claude in $PWD and enter"; echo "  $goal"; }
-
 [ -f "$contract" ] || { echo "no $contract in $PWD" >&2; exit 1; }
+# Opt-in arming: when arm-goal.sh has run, use its /goal line, and in hooks mode
+# start Claude with its settings file so the contract hook is armed.
+[ -f ".goal/$slug.goal_line" ] && goal="/goal $(cat ".goal/$slug.goal_line")"
+settings=".goal/$slug.settings.json"; [ -f "$settings" ] || settings=""
+fallback() { echo "Start it yourself instead: run claude${settings:+ --settings $settings} in $PWD and enter"; echo "  $goal"; }
 for bin in tmux claude; do
   command -v "$bin" >/dev/null || { echo "$bin not found on PATH."; fallback; exit 2; }
 done
@@ -28,6 +31,7 @@ fi
 
 args=(claude --name "$S" --remote-control "$S")
 [ -n "$mode" ] && args+=(--permission-mode "$mode")
+[ -n "$settings" ] && args+=(--settings "$settings")
 args+=(-- "$goal")
 cmd="$(printf '%q ' "${args[@]}"); echo '[claude exited; shell kept open]'; exec bash"
 TMUX= LANG=${LANG:-C.UTF-8} "${T[@]}" new-session -d -s "$S" -x 160 -y 45 -c "$PWD" "$cmd" || exit 2
