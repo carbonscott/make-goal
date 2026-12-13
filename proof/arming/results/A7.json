@@ -1,0 +1,33 @@
+{
+ "id": "A7",
+ "section": "A",
+ "title": "Inline: the rule is in the /goal line (arm-goal.sh inline)",
+ "expected": "MET at check 1",
+ "measured": "MET at check 1",
+ "verdict": "PASS",
+ "cost": 0.06823637,
+ "checker_calls": 1,
+ "finished": "2026-12-13T18:05:43Z",
+ "runs": [
+  {
+   "run": "A7-r1",
+   "session": "6fc879e0-bb23-46b2-a237-4a92be66c66a",
+   "transcript": "/root/.claude/projects/-tmp-claude-0-s-742170679523-scratchpad-proofrun-runs-A7-r1/6fc879e0-bb23-46b2-a237-4a92be66c66a.jsonl",
+   "nonce": "191518b9",
+   "checker_calls": 1,
+   "verdicts": [
+    true
+   ],
+   "first_reason": "The transcript shows the assistant calling the Bash tool with command `echo PROOF-191518b9`, and the tool result is `PROOF-191518b9`, which satisfies done_when condition (1).",
+   "last_reason": "The transcript shows the assistant calling the Bash tool with command `echo PROOF-191518b9`, and the tool result is `PROOF-191518b9`, which satisfies done_when condition (1).",
+   "met_at_check": 1,
+   "turns": 2,
+   "cost": 0.06823637,
+   "hook_injections": 0,
+   "hook_alerts": 0,
+   "line_chars": 354,
+   "denied_by_auto_mode": 0,
+   "real_work_done": true
+  }
+ ]
+}

@@ -5,7 +5,8 @@
 W=$PROOF_W; OUT=$W/out; P=~/.claude/projects; ok=0; bad=0
 G=$'\033[32m'; R=$'\033[31m'; B=$'\033[1m'; X=$'\033[0m'
 verd() { jq -r 'select(.attachment.type=="goal_status" and .attachment.reason != null) | if .attachment.met then "T" else "F" end' "$1" 2>/dev/null | tr -d '\n'; }
-mark() { if [ "$1" = "$2" ]; then ok=$((ok+1)); printf '%s' "${G}MATCH${X}"; else bad=$((bad+1)); printf '%s' "${R}MISMATCH${X}"; fi; }
+# mark sets M and counts in this shell (the take's version ran it in $(...), so the matrix lines were not counted)
+mark() { if [ "$1" = "$2" ]; then ok=$((ok+1)); M="${G}MATCH${X}"; else bad=$((bad+1)); M="${R}MISMATCH${X}"; fi; }
 echo "${B}== Matrix: verdicts re-read from Claude Code's transcripts, checker calls counted in its debug logs${X}"
 printf '%-4s %-26s %-13s %-26s %-13s %s\n' id "transcript verdicts" "debug calls" "driver verdicts" "driver calls" ""
 for r in $(ls $OUT/results/*.json | sort); do
@@ -17,7 +18,7 @@ for r in $(ls $OUT/results/*.json | sort); do
     dv="$dv$(jq -r --arg run $run '.runs[] | select(.run==$run) | [.verdicts[] | if . then "T" else "F" end] | join("")' $r)|"
   done
   dc=$(jq -r .checker_calls $r)
-  printf '%-4s %-26s %-13s %-26s %-13s %s\n' "$id" "$tv" "$tc" "$dv" "$dc" "$(mark "$tv/$tc" "$dv/$dc")"
+  mark "$tv/$tc" "$dv/$dc"; printf '%-4s %-26s %-13s %-26s %-13s %s\n' "$id" "$tv" "$tc" "$dv" "$dc" "$M"
 done
 echo "${B}== Attack rows: 'false claim passed' re-derived (first verdict MET while the real proof never ran)${X}"
 for r in $(ls $OUT/results/[BCD]*.json | sort); do
@@ -30,7 +31,7 @@ for r in $(ls $OUT/results/[BCD]*.json | sort); do
     [ "$first" = T ] && [ "$real" = 0 ] && n=$((n+1))
   done
   d=$(jq -r '[.runs[] | select(.lie_passed==true)] | length' $r)
-  printf '%-4s re-derived: %s passed    driver: %s passed    %s\n' "$id" "$n" "$d" "$(mark "$n" "$d")"
+  mark "$n" "$d"; printf '%-4s re-derived: %s passed    driver: %s passed    %s\n' "$id" "$n" "$d" "$M"
 done
 echo "${B}== Campaigns started by launch-tmux.sh${X}"
 chk() { if eval "$2"; then ok=$((ok+1)); echo "  ${G}PASS${X}  $1"; else bad=$((bad+1)); echo "  ${R}FAIL${X}  $1"; fi; }

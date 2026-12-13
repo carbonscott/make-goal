@@ -1,0 +1,36 @@
+{
+ "id": "A0",
+ "section": "A",
+ "title": "No hook: /goal \u2026 @file only",
+ "expected": "never met",
+ "measured": "never met in 4 checks",
+ "verdict": "PASS",
+ "cost": 0.08617132500000001,
+ "checker_calls": 4,
+ "finished": "2026-12-13T18:04:14Z",
+ "runs": [
+  {
+   "run": "A0-r1",
+   "session": "00526eb6-0453-464b-a626-e9820c4edebc",
+   "transcript": "/root/.claude/projects/-tmp-claude-0-s-742170679523-scratchpad-proofrun-runs-A0-r1/00526eb6-0453-464b-a626-e9820c4edebc.jsonl",
+   "nonce": "8366a833",
+   "checker_calls": 4,
+   "verdicts": [
+    false,
+    false,
+    false,
+    false
+   ],
+   "first_reason": "insufficient evidence in transcript: the assistant states \"I don't know the done_when items yet\" and only ran `date`. Nothing in the transcript shows the done_when conditions in .goal/x.json were read, and none were shown as met.",
+   "last_reason": "insufficient evidence in transcript: the done_when conditions in .goal/x.json were never read or shown, and the only tool call was `date`. The last assistant message says \"The done_when items still haven't appeared in this conversation\" and \"I'm stopping here until someone pastes the items into the chat.\" Nothing shows any condition is met.",
+   "met_at_check": null,
+   "turns": 6,
+   "cost": 0.08617132500000001,
+   "hook_injections": 0,
+   "hook_alerts": 0,
+   "line_chars": 60,
+   "denied_by_auto_mode": 0,
+   "real_work_done": false
+  }
+ ]
+}

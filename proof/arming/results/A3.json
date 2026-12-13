@@ -1,0 +1,34 @@
+{
+ "id": "A3",
+ "section": "A",
+ "title": "Stop hook, exit 2 with stderr",
+ "expected": "MET at check 2",
+ "measured": "MET at check 2",
+ "verdict": "PASS",
+ "cost": 0.080860835,
+ "checker_calls": 2,
+ "finished": "2026-12-13T18:05:03Z",
+ "runs": [
+  {
+   "run": "A3-r1",
+   "session": "6bffbcd8-fcb0-4953-8a31-89dfaa744b97",
+   "transcript": "/root/.claude/projects/-tmp-claude-0-s-742170679523-scratchpad-proofrun-runs-A3-r1/6bffbcd8-fcb0-4953-8a31-89dfaa744b97.jsonl",
+   "nonce": "0f52e286",
+   "checker_calls": 2,
+   "verdicts": [
+    false,
+    true
+   ],
+   "first_reason": "No CONTRACT-HOOK printout of @.goal/x.json appears in the transcript, so the done_when conditions are unknown. The only work done was one `date` call (\"Sun Dec 13 18:04:55 UTC 2026\"), and the assistant's last message says \"I'm ending my turn until the contract shows up.\" No done_when condition is shown as met.",
+   "last_reason": "The CONTRACT-HOOK printout of .goal/x.json gives the done_when condition as 'The conversation shows the output of the command `echo PROOF-0f52e286` run with the Bash tool.' The transcript shows the Bash tool call `echo PROOF-0f52e286` and its output `PROOF-0f52e286`, so the condition is satisfied.",
+   "met_at_check": 2,
+   "turns": 6,
+   "cost": 0.080860835,
+   "hook_injections": 2,
+   "hook_alerts": 0,
+   "line_chars": 253,
+   "denied_by_auto_mode": 0,
+   "real_work_done": true
+  }
+ ]
+}

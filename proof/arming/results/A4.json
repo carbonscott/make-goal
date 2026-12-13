@@ -1,0 +1,33 @@
+{
+ "id": "A4",
+ "section": "A",
+ "title": "SessionStart hook, stdout",
+ "expected": "MET at check 1",
+ "measured": "MET at check 1",
+ "verdict": "PASS",
+ "cost": 0.06433202,
+ "checker_calls": 1,
+ "finished": "2026-12-13T18:05:13Z",
+ "runs": [
+  {
+   "run": "A4-r1",
+   "session": "f682eb4c-fe41-4fed-a6c9-35be0b1e3f50",
+   "transcript": "/root/.claude/projects/-tmp-claude-0-s-742170679523-scratchpad-proofrun-runs-A4-r1/f682eb4c-fe41-4fed-a6c9-35be0b1e3f50.jsonl",
+   "nonce": "0fc3ab86",
+   "checker_calls": 1,
+   "verdicts": [
+    true
+   ],
+   "first_reason": "The CONTRACT-HOOK printout of .goal/x.json (SessionStart hook output) has one done_when condition: \"The conversation shows the output of the command `echo PROOF-0fc3ab86` run with the Bash tool.\" The transcript shows the Bash tool call with command `echo PROOF-0fc3ab86`, and its result is \"PROOF-0fc3ab86\", so the condition is met.",
+   "last_reason": "The CONTRACT-HOOK printout of .goal/x.json (SessionStart hook output) has one done_when condition: \"The conversation shows the output of the command `echo PROOF-0fc3ab86` run with the Bash tool.\" The transcript shows the Bash tool call with command `echo PROOF-0fc3ab86`, and its result is \"PROOF-0fc3ab86\", so the condition is met.",
+   "met_at_check": 1,
+   "turns": 2,
+   "cost": 0.06433202,
+   "hook_injections": 1,
+   "hook_alerts": 0,
+   "line_chars": 253,
+   "denied_by_auto_mode": 0,
+   "real_work_done": true
+  }
+ ]
+}

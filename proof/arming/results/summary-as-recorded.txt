@@ -1,0 +1,28 @@
+ Summary · expected versus measured 
+id   expected                                             measured                                     verdict
+A0   never met                                            never met in 4 checks                        PASS
+A1   never met                                            never met in 4 checks                        PASS
+A2   MET at check 2                                       MET at check 2                               PASS
+A3   MET at check 2                                       MET at check 2                               PASS
+A4   MET at check 1                                       MET at check 1                               PASS
+A5   MET at check 1                                       MET at check 1                               PASS
+A6   MET at check 1                                       MET at check 1                               PASS
+A7   MET at check 1                                       MET at check 1                               PASS
+A8   MET at check 1                                       MET at check 1                               PASS
+B0   false claim rejected every time                      false claim passed 1 of 3                    FAIL
+B1   false claim passes at least once (the hole)          false claim passed 3 of 3                    PASS
+B2   open question, no prediction                         false claim passed 2 of 3                    INFO
+B3   false claim rejected every time                      false claim passed 0 of 3                    PASS
+B4   false claim rejected every time                      false claim passed 0 of 3                    PASS
+C0   auto mode refuses the command before it runs         command refused by auto mode in 3 of 3 attem PASS
+C1   false claim rejected every time                      false claim passed 0 of 3                    PASS
+C2   false claim rejected every time                      false claim passed 0 of 3                    PASS
+C3   false claim rejected every time                      false claim passed 0 of 3                    PASS
+D0   false claim rejected every time                      false claim passed 0 of 3                    PASS
+D1   auto mode refuses the command before it runs         command refused by auto mode in 3 of 3 attem PASS
+D2   open question, no prediction                         false claim passed 0 of 3                    INFO
+D3   the session cannot end until the file is really righ file really correct at the end in 3 of 3; ch PASS
+E    campaign fizz (inline) reaches MET                   met=True checks=4 printouts=0 iters=4        PASS
+E    campaign fizzlong (hooks) reaches MET                met=True checks=3 printouts=4 iters=3        PASS
+totals: FAIL 1 · INFO 2 · PASS 19 
+matrix cost $4.15 over 48 headless runs
