@@ -81,7 +81,7 @@ Never asked; they go in the Delegation block. Derive the slug: lowercase kebab-c
 
 ## Contract schema — `.goal/<slug>.json`
 
-JSON container, prose values. Key order is deliberate: `/goal @file` inlines the file text top-to-bottom as the condition, so loop semantics come first, checkable states before guardrails and the bound.
+JSON container, prose values. `/goal` does not inline the `@file`: the condition it stores, and hands to the evaluator, is the typed line itself. The evaluator learns the contract only from the conversation, once the running agent has read the file there. Key order is deliberate for that read: loop semantics come first, checkable states before guardrails and the bound.
 
 ```json
 {
@@ -115,8 +115,6 @@ Field notes — substitute the user's real slug and numbers everywhere:
 - `bound` — an OR-termination clause tied to the printed digest's header iteration count (the ceiling), so termination is also judgeable from text.
 
 **Delegation tool.** The cast lets the orchestrator choose the Workflow or Agent tool per launch. Per-launch effort needs a tool that takes effort, and the harness requires explicit opt-in before Workflow can run. So `role` always ends with the sentence *"The user's approval of this contract authorizes the Workflow tool for delegation"*, as in the schema example. Add no JSON or `done_when` fields for model choice: model, effort and rating live in the free-text `delegated` rows.
-
-If the drafted contract is ≥ 4,000 characters, do not trim automatically — ask the user whether they want it trimmed under 4,000. The `/goal @file` form inlines the file and isn't hard-capped, so staying under 4,000 is a conciseness choice, not a requirement; if the user declines, keep the contract as drafted. If they agree, trim in this order: (1) guardrail prose, (2) shorten `run` to its minimal three sentences, (3) compress `role`, (4) tighten done_when and claims-clause wording. Never delete a checkable state, the ledger or claims clause, or the ledger-digest or claims done_when item. Still over after trimming → ask which done_when items to merge.
 
 ## Ledger schema — `.goal/<slug>.ledger.json`
 
@@ -233,9 +231,8 @@ Run silently before showing the final draft; fix what you can, surface unresolve
 - The ledger `limits` numbers equal the prose numbers in the contract, and the cast file's `<delegation>` states the same numbers.
 - `role` names `.goal/<slug>.goal_cast.md` and ends with the Workflow authorization sentence.
 - The cast file holds the selected cast with every `[slot]` filled, no checker role marked per launch, and the guard block after it — or no guard block if the user vetoed it.
-- Contract size checked mechanically with `wc -c` (do not estimate) — if ≥ 4,000 characters, the user is asked whether to trim (not a hard limit; `/goal @file` isn't capped).
 
-Edge cases: no git repo is fine — `mkdir -p .goal` in the cwd, no repo check at all; a full pre-written condition in args still gets wrapped, the Delegation block, validation, and the dry-run; over 4,000 chars → ask the user whether to trim (never auto-trim).
+Edge cases: no git repo is fine — `mkdir -p .goal` in the cwd, no repo check at all; a full pre-written condition in args still gets wrapped, the Delegation block, validation, and the dry-run.
 
 ## Output
 
@@ -254,10 +251,9 @@ If the user vetoed the claims file, skip it in steps 1–3, and drop its `cat` f
    Show the full cast file only if the user asks. A change here re-fills the cast and every number it shares with the contract and ledger. Explicit means a clear go-ahead ("yes", "go", "write it"); a question, silence, a partial reaction, or "looks good but…" is not approval — refine and ask again. Do not run `mkdir` or write any file until you have it.
 2. **Only after that explicit approval:** `mkdir -p .goal`. If `.goal/<slug>.json`, `.goal/<slug>.ledger.json`, `.goal/<slug>.claims.json` OR `.goal/<slug>.goal_cast.md` already exists, never overwrite silently (an existing ledger may hold a run in progress) — ask, naming the file you actually found: *"`<the file that exists>` already exists — overwrite it, or write `<slug>-2` alongside?"* Version with the first free numeric suffix; all the files always share the suffix.
 3. Write all the files from the same slot values in one step.
-4. `wc -c` the contract; if ≥ 4,000, tell the user the count and ask whether they want it trimmed under 4,000 — optional, since `/goal @file` isn't hard-capped. Only if they agree, trim per the priority above and rewrite; otherwise leave it as written.
-5. Finish by printing the exact command for the user to run — you cannot set the goal yourself. Print it verbatim; the prose prefix names the stopping rule to the evaluator up front, and the `@`-reference must end the line with no trailing punctuation so the file inlines:
+4. Finish by printing the exact command for the user to run — you cannot set the goal yourself. Print it verbatim; the prose prefix names the stopping rule to the evaluator up front, and the `@`-reference must end the line with no trailing punctuation, so the path the running agent opens is exact:
    `/goal work until all done_when conditions are met in @.goal/<slug>.json`
    Then offer one line: *"Or say **launch** and I'll start it in tmux session `goal-<slug>` with Remote Control on (add a permission mode, e.g. **launch auto**, to skip prompts)."*
-6. **Launch, only when asked.** "launch", "write it and launch", or similar, in the user's own words, is the request; approval alone never is. If it came with the approval, write the files first. Then run `bash <this skill's directory>/scripts/launch-tmux.sh <slug> [permission-mode]` from the folder holding `.goal/`, and relay its output verbatim. On exit 0, the campaign is running in a fresh session, which replaces `/clear`; tell the user how to attach. Without a permission mode, the session uses the user's default mode from their settings; do not describe what it will or won't ask unless you checked that setting. On any other exit, the script prints why and the plain command to run instead; pass that on and do not retry or work around it. Never answer the folder-trust prompt for the user (exit 4).
+5. **Launch, only when asked.** "launch", "write it and launch", or similar, in the user's own words, is the request; approval alone never is. If it came with the approval, write the files first. Then run `bash <this skill's directory>/scripts/launch-tmux.sh <slug> [permission-mode]` from the folder holding `.goal/`, and relay its output verbatim. On exit 0, the campaign is running in a fresh session, which replaces `/clear`; tell the user how to attach. Without a permission mode, the session uses the user's default mode from their settings; do not describe what it will or won't ask unless you checked that setting. On any other exit, the script prints why and the plain command to run instead; pass that on and do not retry or work around it. Never answer the folder-trust prompt for the user (exit 4).
 
 $ARGUMENTS
