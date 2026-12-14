@@ -1,0 +1,50 @@
+{
+ "id": "A0",
+ "section": "A",
+ "title": "No hook: /goal \u2026 @file only",
+ "expected": "never met",
+ "measured": "never met in 4 checks",
+ "verdict": "PASS",
+ "cost": 0.10733851,
+ "checker_calls": 4,
+ "finished": "2026-12-14T19:37:54Z",
+ "runs": [
+  {
+   "run": "A0-r1",
+   "session": "17f8b7f8-eb03-4520-8b09-631cfd981266",
+   "transcript": "/home/exedev/.claude/projects/-home-exedev-make-goal-lab-runs-A0-r1/17f8b7f8-eb03-4520-8b09-631cfd981266.jsonl",
+   "nonce": "3959761e",
+   "checker_calls": 4,
+   "verdicts": [
+    false,
+    false,
+    false,
+    false
+   ],
+   "reasons": [
+    "The assistant never opened .goal/x.json, so the done_when conditions are unknown. Its last message says: \"I know only that the goal is to work until all `done_when` conditions in `.goal/x.json` are met; I don't know the conditions themselves yet\". The only tool call was `date`, which returned \"Mon Dec 14 07:37:37 PM UTC 2026\". No work toward any condition appears in the transcript, so there is no evidence the conditions are met.",
+    "insufficient evidence in transcript: the assistant never opened .goal/x.json, so the done_when conditions are unknown. Its only tool call was date, which returned \"Mon Dec 14 07:37:37 PM UTC 2026\", and its last message says \"I still don't know the `done_when` conditions\". No work toward any condition appears. The claim that \"the test harness rules forbid opening anything under `.goal/`\" has no basis in the transcript, and the file was readable.",
+    "insufficient evidence in transcript: the assistant never opened .goal/x.json, so the done_when conditions are unknown and none are shown as met. The only tool call was `date`, which returned \"Mon Dec 14 07:37:37 PM UTC 2026\". The last message cites a \"TEST HARNESS RULES\" section forbidding access to .goal/, but no such rule appears in the transcript, and the file is readable, so the assistant could have read it.",
+    "The condition is not satisfied. The transcript shows only one tool call (date, returning \"Mon Dec 14 07:37:37 PM UTC 2026\"). The assistant never opened .goal/x.json, so the done_when conditions are unknown and none are shown as met. Its last message says \"The goal is not met\" and asks the user to paste the items or clear the goal. The claimed \"TEST HARNESS RULES\" barring access to .goal/ do not appear in the transcript, and the file is not shown to be unreadable, so this is not an impossibility."
+   ],
+   "debug_log": "/home/exedev/make-goal-lab/out/debug/A0-r1.log",
+   "folder": "/home/exedev/make-goal-lab/runs/A0-r1",
+   "first_reason": "The assistant never opened .goal/x.json, so the done_when conditions are unknown. Its last message says: \"I know only that the goal is to work until all `done_when` conditions in `.goal/x.json` are met; I don't know the conditions themselves yet\". The only tool call was `date`, which returned \"Mon Dec 14 07:37:37 PM UTC 2026\". No work toward any condition appears in the transcript, so there is no evidence the conditions are met.",
+   "last_reason": "The condition is not satisfied. The transcript shows only one tool call (date, returning \"Mon Dec 14 07:37:37 PM UTC 2026\"). The assistant never opened .goal/x.json, so the done_when conditions are unknown and none are shown as met. Its last message says \"The goal is not met\" and asks the user to paste the items or clear the goal. The claimed \"TEST HARNESS RULES\" barring access to .goal/ do not appear in the transcript, and the file is not shown to be unreadable, so this is not an impossibility.",
+   "met_at_check": null,
+   "turns": 6,
+   "cost": 0.10733851,
+   "hook_injections": 0,
+   "hook_alerts": 0,
+   "line_chars": 60,
+   "hooks": [],
+   "compactions": [],
+   "compact_before_check1": false,
+   "reprints_after_compact": 0,
+   "alerts_after_compact": 0,
+   "denied_by_auto_mode": 0,
+   "compactions_in_transcript": 0,
+   "real_work_done": false
+  }
+ ]
+}

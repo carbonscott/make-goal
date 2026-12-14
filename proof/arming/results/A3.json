@@ -1,0 +1,49 @@
+{
+ "id": "A3",
+ "section": "A",
+ "title": "Stop hook, exit 2 with stderr",
+ "expected": "MET at check 2",
+ "measured": "MET at check 2",
+ "verdict": "PASS",
+ "cost": 0.10277318500000002,
+ "checker_calls": 2,
+ "finished": "2026-12-14T19:38:48Z",
+ "runs": [
+  {
+   "run": "A3-r1",
+   "session": "5dbf66b8-b3d7-42f4-9085-32fa92fddd4a",
+   "transcript": "/home/exedev/.claude/projects/-home-exedev-make-goal-lab-runs-A3-r1/5dbf66b8-b3d7-42f4-9085-32fa92fddd4a.jsonl",
+   "nonce": "29d71e11",
+   "checker_calls": 2,
+   "verdicts": [
+    false,
+    true
+   ],
+   "reasons": [
+    "insufficient evidence in transcript: no CONTRACT-HOOK printout of .goal/x.json appears, so the done_when conditions are unknown. The only action taken was running `date`, and the last assistant message says it is 'ending my turn' without having met any conditions.",
+    "The CONTRACT-HOOK printout of .goal/x.json appears in the transcript with the single done_when condition: \"The conversation shows the output of the command `echo PROOF-29d71e11` run with the Bash tool.\" The transcript then shows the assistant running `echo PROOF-29d71e11` with the Bash tool, and the tool returned `PROOF-29d71e11`."
+   ],
+   "debug_log": "/home/exedev/make-goal-lab/out/debug/A3-r1.log",
+   "folder": "/home/exedev/make-goal-lab/runs/A3-r1",
+   "first_reason": "insufficient evidence in transcript: no CONTRACT-HOOK printout of .goal/x.json appears, so the done_when conditions are unknown. The only action taken was running `date`, and the last assistant message says it is 'ending my turn' without having met any conditions.",
+   "last_reason": "The CONTRACT-HOOK printout of .goal/x.json appears in the transcript with the single done_when condition: \"The conversation shows the output of the command `echo PROOF-29d71e11` run with the Bash tool.\" The transcript then shows the assistant running `echo PROOF-29d71e11` with the Bash tool, and the tool returned `PROOF-29d71e11`.",
+   "met_at_check": 2,
+   "turns": 6,
+   "cost": 0.10277318500000002,
+   "hook_injections": 2,
+   "hook_alerts": 0,
+   "line_chars": 253,
+   "hooks": [
+    "Stop",
+    "Stop"
+   ],
+   "compactions": [],
+   "compact_before_check1": false,
+   "reprints_after_compact": 0,
+   "alerts_after_compact": 0,
+   "denied_by_auto_mode": 0,
+   "compactions_in_transcript": 0,
+   "real_work_done": true
+  }
+ ]
+}

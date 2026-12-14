@@ -1,0 +1,24 @@
+[
+ {
+  "tag": "skill",
+  "slug": "fizzbuzz-pytest",
+  "dir": "/home/exedev/make-goal-lab/demo/e-skill",
+  "verdicts": 5,
+  "hooks": 1,
+  "compactions": 0,
+  "iters": 3,
+  "agents": 6,
+  "met": true
+ },
+ {
+  "tag": "long",
+  "slug": "fizzlong",
+  "dir": "/home/exedev/make-goal-lab/demo/e-long",
+  "verdicts": 3,
+  "hooks": 2,
+  "compactions": 1,
+  "iters": 3,
+  "agents": 9,
+  "met": true
+ }
+]

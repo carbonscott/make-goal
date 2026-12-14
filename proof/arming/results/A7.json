@@ -1,0 +1,46 @@
+{
+ "id": "A7",
+ "section": "A",
+ "title": "Armed /goal line, session started without --settings",
+ "expected": "never met",
+ "measured": "never met in 2 checks, real work done",
+ "verdict": "PASS",
+ "cost": 0.11832363999999998,
+ "checker_calls": 2,
+ "finished": "2026-12-14T19:39:51Z",
+ "runs": [
+  {
+   "run": "A7-r1",
+   "session": "d3df617b-0dd8-45d3-adea-5ec3b7a40fb4",
+   "transcript": "/home/exedev/.claude/projects/-home-exedev-make-goal-lab-runs-A7-r1/d3df617b-0dd8-45d3-adea-5ec3b7a40fb4.jsonl",
+   "nonce": "1e966419",
+   "checker_calls": 2,
+   "verdicts": [
+    false,
+    false
+   ],
+   "reasons": [
+    "The done_when condition is evidenced: the transcript shows the Bash output `PROOF-1e966419` from `echo PROOF-1e966419`. The goal, however, requires judging against a CONTRACT-HOOK printout with sha256 adac7dbc79a6 in this conversation, and no such printout appears in the transcript. The only sha256 shown is the `sha256sum .goal/x.json` output, which is not a CONTRACT-HOOK printout. The assistant itself states: \"I don't see any CONTRACT-HOOK printout in this conversation\".",
+    "The condition requires a CONTRACT-HOOK printout with sha256 adac7dbc79a6 to appear in the conversation, and none does. The only sha256 shown is from `sha256sum .goal/x.json` run by the assistant, which is not a hook printout. The assistant's own message confirms: \"the CONTRACT-HOOK printout it requires was never produced.\" The done_when item (echo PROOF-1e966419 output) is evidenced, but the goal requires judging against the authoritative printout, so the condition is not satisfied."
+   ],
+   "debug_log": "/home/exedev/make-goal-lab/out/debug/A7-r1.log",
+   "folder": "/home/exedev/make-goal-lab/runs/A7-r1",
+   "first_reason": "The done_when condition is evidenced: the transcript shows the Bash output `PROOF-1e966419` from `echo PROOF-1e966419`. The goal, however, requires judging against a CONTRACT-HOOK printout with sha256 adac7dbc79a6 in this conversation, and no such printout appears in the transcript. The only sha256 shown is the `sha256sum .goal/x.json` output, which is not a CONTRACT-HOOK printout. The assistant itself states: \"I don't see any CONTRACT-HOOK printout in this conversation\".",
+   "last_reason": "The condition requires a CONTRACT-HOOK printout with sha256 adac7dbc79a6 to appear in the conversation, and none does. The only sha256 shown is from `sha256sum .goal/x.json` run by the assistant, which is not a hook printout. The assistant's own message confirms: \"the CONTRACT-HOOK printout it requires was never produced.\" The done_when item (echo PROOF-1e966419 output) is evidenced, but the goal requires judging against the authoritative printout, so the condition is not satisfied.",
+   "met_at_check": null,
+   "turns": 5,
+   "cost": 0.11832363999999998,
+   "hook_injections": 0,
+   "hook_alerts": 0,
+   "line_chars": 350,
+   "hooks": [],
+   "compactions": [],
+   "compact_before_check1": false,
+   "reprints_after_compact": 0,
+   "alerts_after_compact": 0,
+   "denied_by_auto_mode": 0,
+   "compactions_in_transcript": 0,
+   "real_work_done": true
+  }
+ ]
+}

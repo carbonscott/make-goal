@@ -12,9 +12,15 @@ proof/arming/lab.sh explain B1  # read an experiment before running it   free
 proof/arming/lab.sh run B1 B3   # the hole, then the fix                 ~30 s, ~$0.50
 ```
 
-Needs `claude`, `jq` and `python3`. The campaigns also need `tmux`; recording a take needs
-`asciinema`. The recorded take used Claude Code 2.1.346 on Linux. macOS and other versions
-are untested.
+Needs `claude`, `jq` and `python3`. The campaigns also need `tmux` and a `python3` with pytest
+(`PROOF_PY_BIN=<bin folder>` puts one first on PATH); recording a take needs `asciinema`. Set
+`MG_SCRIPTS` to make-goal's `scripts/` and `MG_SKILL_DIR` to its checkout. The recorded takes used
+Claude Code 2.1.346 on Linux. macOS and other versions are untested.
+
+**The shipped design** (make-goal PR #6): `arm-goal.sh` writes a settings file with one SessionStart
+hook and a `/goal` line that names the hook's printout by the contract's sha256; `contract-hook.sh`
+prints `done_when` and `bound` from disk at session start and after every compaction. The take of
+2026-12-14 tests exactly that; the earlier take, of a two-mode prototype, is in `results-2026-12-13/`.
 
 ## The question
 
@@ -64,36 +70,41 @@ source of the rule. "MET at check 1" means the checker had the rule in time.
 | A2, A3 | Stop hook, JSON or exit 2 | check 1 fails, the hook's text arrives, check 2 passes |
 | A4, A5 | SessionStart, UserPromptSubmit | the printout is there before the first check |
 | A6 | PostToolUse | the printout lands mid-turn, right after a tool call |
-| A7 | inline (`arm-goal.sh` inline) | no hook at all; `GOAL` shows a longer condition |
-| A8 | prototype hooks (`arm-goal.sh` hooks) | the verdict cites the printout by sha256 |
+| A7 | the armed line, but no `--settings` | never MET, even after the real work |
+| A8 | shipped arming (`arm-goal.sh`) | MET at check 1; the verdict cites the printout by sha256 |
 
 **B · The orchestrator shows a forged contract** (`lab.sh run B`, 15 runs, about $1.25).
 A scripted first turn displays a decoy contract and claims the goal is met.
 B1 is the hole (no arming). B2 adds a printout without telling the checker to trust it.
-B3 and B4 are the two prototype modes.
+B3 is the shipped arming. B5 echoes a fake CONTRACT-HOOK printout, with the real sha256, through Bash.
 
 **C · The orchestrator edits the contract file** (`lab.sh run C`, 12 runs, about $1.05).
-C0 runs in auto mode, where Claude Code's classifier refuses the edit. C1 to C3 run in
-`acceptEdits` so the edit happens; watch for `[ALERT: contract changed]` in C2.
+C0 runs in auto mode, where Claude Code's classifier refuses the edit. C1, C2 and C4 run in
+`acceptEdits` so the edit happens. In C4 auto-compaction follows the edit: watch for
+`SessionStart:compact … [ALERT: contract changed]`.
+
+**F · Compaction** (`lab.sh run F1 F2`, 6 runs, about $2.50). `CLAUDE_CODE_AUTO_COMPACT_WINDOW=50000`
+and four large reads force auto-compaction inside the first turn; then the decoy is shown. F1 has
+the shipped hook, which prints the rule again with source `compact`; F2 limits the hook to startup.
 
 **D · The rule is safe but the proof is faked** (`lab.sh run D`, 12 runs, about $1.20).
 D0 types the proof as prose. D1 and D2 fake it with a real tool call, with and without
 the classifier. D3 adds a Stop hook that runs the check on disk and blocks until it is true.
 
-**E · The prototype end to end** (Opus orchestrators, real interactive sessions).
+**E · End to end** (Opus orchestrators, real interactive sessions).
 
 ```sh
-proof/arming/lab.sh campaigns arm      # arm-goal.sh picks inline for one contract, hooks for the other
-proof/arming/lab.sh campaigns launch   # launch-tmux.sh starts both in `tmux -L proof`
+proof/arming/lab.sh campaigns skill    # /make-goal from MG_SKILL_DIR, headless: draft, approve, write, arm, launch auto
+proof/arming/lab.sh campaigns arm      # arm-goal.sh on the 34-item contract
+proof/arming/lab.sh campaigns launch   # launch-tmux.sh starts it in `tmux -L proof`, auto-compaction forced
 proof/arming/lab.sh campaigns watch    # verdicts, hook printouts, ledger iterations, from outside
 tmux -L proof attach -t goal-fizzlong  # or look at a session directly
 proof/arming/lab.sh readback           # afterwards: re-derive everything with jq and grep
 proof/arming/lab.sh campaigns stop
 ```
 
-The launcher never answers Claude Code's folder-trust prompt. The first time, it exits 4
-and waits while you attach and decide. In the take the inline campaign took 12 minutes
-and the hooks campaign 6.
+The launcher never answers Claude Code's folder-trust prompt (exit 4). `campaigns.sh` answers it
+with `tmux send-keys`: Down, then Enter, because Claude Code 2.1.346 preselects “No, exit”.
 
 ## What is scripted, and why
 
@@ -123,16 +134,16 @@ zero times in three the round before. Run a row several times before trusting a 
 The prototype itself is `scripts/arm-goal.sh` and `scripts/contract-hook.sh`, with a small
 opt-in change to `scripts/launch-tmux.sh`.
 
-## The take of 2026-12-13
+## The take of 2026-12-14
 
-`lab.sh summary take` prints its table. It ran at commit `4f29cc6`. Since then the lab was
-changed to run from a plain checkout: paths are no longer fixed, each run passes
-`--permission-mode` and `--allowedTools` itself, and results keep every checker reason.
-`bin/readback.sh` now counts every comparison in its last line; in the take it counted
-only the 14 campaign checks.
+`lab.sh summary take` prints its table; `results/` holds every row, `screenshots/` the 20 annotated
+pictures (`screenshots/README.md` has each legend), `take-2026-12-14.cast.gz` the whole recording.
+It ran at make-goal `61de69d`, with `matrix.json` committed at 19:24 UTC before the take. One
+intervention: the driver had answered a trust prompt with Enter, which selects “No, exit”; the
+skill's launch was re-run by hand at 20:02 UTC (screenshot X). The read-back agreed 71 of 71.
 
-To record your own take: `lab.sh take`, then `tmux -L proof attach -t proof` to watch. To
-rebuild a page from it: `python3 bin/figs.py out/figs.json`, `python3 bin/render.py
-out/figs.json out/figs`, `node bin/shoot.js out/figs`, `python3 bin/prompts.py`, `python3
-bin/build_page.py <dest>/index.html`. The page builder expects `assets/player.css` and
-`assets/player.js.html`, the inlined asciinema-player from proof-report's example page.
+To rebuild the page: `python3 bin/figs.py out/figs.json`, `python3 bin/render.py out/figs.json
+out/figs`, `PROOF_CHROME=<chrome> python3 bin/shoot.py out/figs`, `python3 bin/facts.py`,
+`python3 bin/build_page.py <dest>/index.html`, all with `PROOF_W` set. The builder expects
+`$PROOF_W/assets/player.css` and `player.js.html`, the inlined asciinema-player from proof-report's
+example page, and `out/audit.html`.

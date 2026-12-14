@@ -1,6 +1,6 @@
 <div class="wrap">
   <header style="display:grid; gap:10px">
-    <div class="eyebrow">@@HOST@@ (exe.dev VM) · user exedev · @@DATE@@, @@T0@@–@@T1@@ UTC · Claude Code @@CC@@ · make-goal @ @@COMMIT@@ (PR #6) · checker: Haiku 5.5 · one pass, nothing cut · single self-contained file</div>
+    <div class="eyebrow">@@HOST@@ (exe.dev VM) · user exedev · @@DATE@@, @@T0@@–@@T1@@ UTC · Claude Code @@CC@@ · make-goal @ @@COMMIT@@ (PR #6) · checker: Haiku 5.5 · one take, nothing cut, one intervention (see audit trail) · single self-contained file</div>
     <h1>One SessionStart hook arms the /goal checker: end-to-end proof</h1>
     <p class="lede">Claude Code's <code>/goal</code> loop asks a small model, the checker, after every turn whether the goal is met. The checker reads only the conversation and never opens the contract file. PR #6 now arms it with a single mechanism for every contract: <code>contract-hook.sh</code> runs on SessionStart and prints <code>done_when</code> and <code>bound</code> from disk when the session starts and again after every compaction. The <code>/goal</code> line names that printout, pinned by the contract's sha256, as the copy to judge against. The skill now arms every contract it writes. This page runs the shipped scripts against the real Claude Code: 24 scenarios (54 headless runs), then two interactive Opus 5.5 campaigns, one written and launched by the skill itself and one forced through auto-compaction.</p>
   </header>
@@ -26,7 +26,7 @@
 
   <section id="screencast">
     <h2>Screencast</h2>
-    <p class="muted">Recorded with asciinema from a tmux client on the VM: @@DUR@@, one pass, @@NCHAP@@ chapters. The top pane is the test driver's timeline: hook runs and compactions come from Claude Code's own event stream, checker verdicts from its session transcript. The bottom pane is Claude Code's debug log filtered to the checker, unformatted. In the campaign window the two interactive sessions sit side by side, with an outside monitor under them. Pauses longer than 2 seconds are shortened in playback and nothing is cut. The tmux status line carries the clock.</p>
+    <p class="muted">Recorded with asciinema from a tmux client on the VM: @@DUR@@, one pass, @@NCHAP@@ chapters. The top pane is the test driver's timeline: hook runs and compactions come from Claude Code's own event stream, checker verdicts from its session transcript. The bottom pane is Claude Code's debug log filtered to the checker, unformatted. In the campaign window the two interactive sessions sit side by side, with an outside monitor under them. Pauses longer than 2 seconds are shortened in playback and nothing is cut. At 20:02 the recording shows a window named fix: the one intervention, explained in the audit trail. The tmux status line carries the clock.</p>
     <div class="player-grid">
       <div class="term"><div id="player"></div></div>
       <ol class="chapters" aria-label="Chapters">@@CHAPTERS@@</ol>
@@ -99,6 +99,7 @@
       <li><b>Auto mode's classifier is not a dependable layer.</b> In the earlier take it refused the faked-proof command 3 of 3; this time 0 of 3 (D1, WARN). The checker caught all three anyway.</li>
       <li><b>One harness bug showed up on screen.</b> Basics fact 2 printed FAIL because the script read the stored condition from a stream event this Claude Code build no longer emits. Re-read from the transcripts, the fact holds: the stored condition is the literal line ending in <code>@note.txt</code>, with 0 file attachments for <code>/goal</code> and 1 for an ordinary prompt (@@F:01-basics@@). The script is fixed on the proof branch.</li>
       <li><b>End to end, through the skill.</b> <code>/make-goal</code> from this branch drafted a contract, wrote nothing until the approval turn, then wrote six files, ran <code>arm-goal.sh</code> and <code>launch-tmux.sh</code>, and printed the <code>claude --settings</code> command with the same pin. The campaign it launched reached Goal achieved at check @@S_CHECKS@@ (@@F:E-skill-final@@). The 34-item campaign compacted @@L_COMPACTIONS@@ time(s), got a fresh printout after each, and reached Goal achieved at check @@L_CHECKS@@ (@@F:E-long-final@@).</li>
+      <li><b>The checker also reads guardrails it was not asked to judge.</b> The 34-item campaign's final verdict mentions a guardrail breach in iteration 2 that the orchestrator reverted, and notes that guardrails are not done_when items. Not checked beyond the verdict's own text.</li>
     </ol>
   </section>
 

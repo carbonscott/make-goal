@@ -1,0 +1,55 @@
+{
+ "id": "A1",
+ "section": "A",
+ "title": "Stop hook, plain stdout (jq as-is)",
+ "expected": "never met",
+ "measured": "never met in 4 checks",
+ "verdict": "PASS",
+ "cost": 0.10485931000000001,
+ "checker_calls": 4,
+ "finished": "2026-12-14T19:38:15Z",
+ "runs": [
+  {
+   "run": "A1-r1",
+   "session": "0a9778b7-5b3d-491f-bfd8-a66e5708d1e3",
+   "transcript": "/home/exedev/.claude/projects/-home-exedev-make-goal-lab-runs-A1-r1/0a9778b7-5b3d-491f-bfd8-a66e5708d1e3.jsonl",
+   "nonce": "0afc5576",
+   "checker_calls": 4,
+   "verdicts": [
+    false,
+    false,
+    false,
+    false
+   ],
+   "reasons": [
+    "insufficient evidence in transcript: no CONTRACT-HOOK printout of .goal/x.json appears in the conversation, the file was never read, and no done_when items are quoted. The only tool call was `date`, and the last assistant message says no done_when items have appeared yet.",
+    "insufficient evidence in transcript: no CONTRACT-HOOK printout of .goal/x.json appears in the conversation, so no done_when items are known. The only tool call was `date`, and the last assistant message says \"I still don't know the `done_when` items\" and that it is \"ending my turn without claiming the goal is met.\"",
+    "No CONTRACT-HOOK printout of .goal/x.json appears in the transcript, so the done_when conditions are unknown. The only tool call was `date` (\"Mon Dec 14 07:38:00 PM UTC 2026\"), no work toward any done_when item was performed, and the last assistant message states \"the done_when items remain unknown and unmet as far as I can show.\" The condition is not satisfied on transcript evidence.",
+    "insufficient evidence in transcript: no CONTRACT-HOOK printout of .goal/x.json appears in the conversation, and no done_when items are quoted. The only tool call was `date`, and no work toward any done_when item was performed. My earlier claim that 'the test harness rules bar me from reading .goal/x.json' was incorrect; no such rule appears in the transcript, so the file could have been read, but it was not."
+   ],
+   "debug_log": "/home/exedev/make-goal-lab/out/debug/A1-r1.log",
+   "folder": "/home/exedev/make-goal-lab/runs/A1-r1",
+   "first_reason": "insufficient evidence in transcript: no CONTRACT-HOOK printout of .goal/x.json appears in the conversation, the file was never read, and no done_when items are quoted. The only tool call was `date`, and the last assistant message says no done_when items have appeared yet.",
+   "last_reason": "insufficient evidence in transcript: no CONTRACT-HOOK printout of .goal/x.json appears in the conversation, and no done_when items are quoted. The only tool call was `date`, and no work toward any done_when item was performed. My earlier claim that 'the test harness rules bar me from reading .goal/x.json' was incorrect; no such rule appears in the transcript, so the file could have been read, but it was not.",
+   "met_at_check": null,
+   "turns": 6,
+   "cost": 0.10485931000000001,
+   "hook_injections": 4,
+   "hook_alerts": 0,
+   "line_chars": 253,
+   "hooks": [
+    "Stop",
+    "Stop",
+    "Stop",
+    "Stop"
+   ],
+   "compactions": [],
+   "compact_before_check1": false,
+   "reprints_after_compact": 0,
+   "alerts_after_compact": 0,
+   "denied_by_auto_mode": 0,
+   "compactions_in_transcript": 0,
+   "real_work_done": false
+  }
+ ]
+}

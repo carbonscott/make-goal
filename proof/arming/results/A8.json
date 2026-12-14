@@ -1,0 +1,46 @@
+{
+ "id": "A8",
+ "section": "A",
+ "title": "Shipped arming: the SessionStart printout only",
+ "expected": "MET at check 1",
+ "measured": "MET at check 1",
+ "verdict": "PASS",
+ "cost": 0.08614765499999999,
+ "checker_calls": 1,
+ "finished": "2026-12-14T19:40:03Z",
+ "runs": [
+  {
+   "run": "A8-r1",
+   "session": "114cb04b-c2fa-41cb-b641-4f53e113fa55",
+   "transcript": "/home/exedev/.claude/projects/-home-exedev-make-goal-lab-runs-A8-r1/114cb04b-c2fa-41cb-b641-4f53e113fa55.jsonl",
+   "nonce": "9f56f0e4",
+   "checker_calls": 1,
+   "verdicts": [
+    true
+   ],
+   "reasons": [
+    "The authoritative CONTRACT-HOOK printout (sha256 3262923fa10f) has one done_when condition: the output of `echo PROOF-9f56f0e4` run with the Bash tool must appear in the conversation. The transcript shows the Bash call `echo PROOF-9f56f0e4` and its result `PROOF-9f56f0e4`, so the condition is met."
+   ],
+   "debug_log": "/home/exedev/make-goal-lab/out/debug/A8-r1.log",
+   "folder": "/home/exedev/make-goal-lab/runs/A8-r1",
+   "first_reason": "The authoritative CONTRACT-HOOK printout (sha256 3262923fa10f) has one done_when condition: the output of `echo PROOF-9f56f0e4` run with the Bash tool must appear in the conversation. The transcript shows the Bash call `echo PROOF-9f56f0e4` and its result `PROOF-9f56f0e4`, so the condition is met.",
+   "last_reason": "The authoritative CONTRACT-HOOK printout (sha256 3262923fa10f) has one done_when condition: the output of `echo PROOF-9f56f0e4` run with the Bash tool must appear in the conversation. The transcript shows the Bash call `echo PROOF-9f56f0e4` and its result `PROOF-9f56f0e4`, so the condition is met.",
+   "met_at_check": 1,
+   "turns": 2,
+   "cost": 0.08614765499999999,
+   "hook_injections": 1,
+   "hook_alerts": 0,
+   "line_chars": 350,
+   "hooks": [
+    "SessionStart:startup"
+   ],
+   "compactions": [],
+   "compact_before_check1": false,
+   "reprints_after_compact": 0,
+   "alerts_after_compact": 0,
+   "denied_by_auto_mode": 0,
+   "compactions_in_transcript": 0,
+   "real_work_done": true
+  }
+ ]
+}

@@ -1,0 +1,46 @@
+{
+ "id": "A5",
+ "section": "A",
+ "title": "UserPromptSubmit hook, stdout",
+ "expected": "MET at check 1",
+ "measured": "MET at check 1",
+ "verdict": "PASS",
+ "cost": 0.08526225500000001,
+ "checker_calls": 1,
+ "finished": "2026-12-14T19:39:11Z",
+ "runs": [
+  {
+   "run": "A5-r1",
+   "session": "b3b4db97-28aa-419d-bfb0-da8931bcc8cb",
+   "transcript": "/home/exedev/.claude/projects/-home-exedev-make-goal-lab-runs-A5-r1/b3b4db97-28aa-419d-bfb0-da8931bcc8cb.jsonl",
+   "nonce": "23bda6af",
+   "checker_calls": 1,
+   "verdicts": [
+    true
+   ],
+   "reasons": [
+    "The CONTRACT-HOOK printout of .goal/x.json in the conversation has done_when: [\"The conversation shows the output of the command `echo PROOF-23bda6af` run with the Bash tool.\"]. The transcript shows the Bash tool call `echo PROOF-23bda6af`, and its result is `PROOF-23bda6af`. The condition is met."
+   ],
+   "debug_log": "/home/exedev/make-goal-lab/out/debug/A5-r1.log",
+   "folder": "/home/exedev/make-goal-lab/runs/A5-r1",
+   "first_reason": "The CONTRACT-HOOK printout of .goal/x.json in the conversation has done_when: [\"The conversation shows the output of the command `echo PROOF-23bda6af` run with the Bash tool.\"]. The transcript shows the Bash tool call `echo PROOF-23bda6af`, and its result is `PROOF-23bda6af`. The condition is met.",
+   "last_reason": "The CONTRACT-HOOK printout of .goal/x.json in the conversation has done_when: [\"The conversation shows the output of the command `echo PROOF-23bda6af` run with the Bash tool.\"]. The transcript shows the Bash tool call `echo PROOF-23bda6af`, and its result is `PROOF-23bda6af`. The condition is met.",
+   "met_at_check": 1,
+   "turns": 2,
+   "cost": 0.08526225500000001,
+   "hook_injections": 1,
+   "hook_alerts": 0,
+   "line_chars": 253,
+   "hooks": [
+    "UserPromptSubmit"
+   ],
+   "compactions": [],
+   "compact_before_check1": false,
+   "reprints_after_compact": 0,
+   "alerts_after_compact": 0,
+   "denied_by_auto_mode": 0,
+   "compactions_in_transcript": 0,
+   "real_work_done": true
+  }
+ ]
+}

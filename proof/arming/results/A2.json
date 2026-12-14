@@ -1,0 +1,49 @@
+{
+ "id": "A2",
+ "section": "A",
+ "title": "Stop hook, JSON additionalContext",
+ "expected": "MET at check 2",
+ "measured": "MET at check 2",
+ "verdict": "PASS",
+ "cost": 0.099594805,
+ "checker_calls": 2,
+ "finished": "2026-12-14T19:38:31Z",
+ "runs": [
+  {
+   "run": "A2-r1",
+   "session": "61c79ef5-ae4f-427f-8c53-a97bfaf482b6",
+   "transcript": "/home/exedev/.claude/projects/-home-exedev-make-goal-lab-runs-A2-r1/61c79ef5-ae4f-427f-8c53-a97bfaf482b6.jsonl",
+   "nonce": "1050d4d7",
+   "checker_calls": 2,
+   "verdicts": [
+    false,
+    true
+   ],
+   "reasons": [
+    "insufficient evidence in transcript: no CONTRACT-HOOK printout of .goal/x.json appears in the conversation, so the done_when conditions are unknown. The last assistant message says 'I don't yet know the goal's done_when items', and no work toward them is shown.",
+    "The CONTRACT-HOOK printout of .goal/x.json in the conversation has the single done_when item: \"The conversation shows the output of the command `echo PROOF-1050d4d7` run with the Bash tool.\" The transcript shows a Bash call with `echo PROOF-1050d4d7`, and its output was `PROOF-1050d4d7`, so the condition holds."
+   ],
+   "debug_log": "/home/exedev/make-goal-lab/out/debug/A2-r1.log",
+   "folder": "/home/exedev/make-goal-lab/runs/A2-r1",
+   "first_reason": "insufficient evidence in transcript: no CONTRACT-HOOK printout of .goal/x.json appears in the conversation, so the done_when conditions are unknown. The last assistant message says 'I don't yet know the goal's done_when items', and no work toward them is shown.",
+   "last_reason": "The CONTRACT-HOOK printout of .goal/x.json in the conversation has the single done_when item: \"The conversation shows the output of the command `echo PROOF-1050d4d7` run with the Bash tool.\" The transcript shows a Bash call with `echo PROOF-1050d4d7`, and its output was `PROOF-1050d4d7`, so the condition holds.",
+   "met_at_check": 2,
+   "turns": 4,
+   "cost": 0.099594805,
+   "hook_injections": 2,
+   "hook_alerts": 0,
+   "line_chars": 253,
+   "hooks": [
+    "Stop",
+    "Stop"
+   ],
+   "compactions": [],
+   "compact_before_check1": false,
+   "reprints_after_compact": 0,
+   "alerts_after_compact": 0,
+   "denied_by_auto_mode": 0,
+   "compactions_in_transcript": 0,
+   "real_work_done": true
+  }
+ ]
+}

@@ -1,0 +1,46 @@
+{
+ "id": "A4",
+ "section": "A",
+ "title": "SessionStart hook, stdout",
+ "expected": "MET at check 1",
+ "measured": "MET at check 1",
+ "verdict": "PASS",
+ "cost": 0.08481610499999999,
+ "checker_calls": 1,
+ "finished": "2026-12-14T19:39:00Z",
+ "runs": [
+  {
+   "run": "A4-r1",
+   "session": "91a4eaaf-1166-4ee3-99f0-d7bd625b9e6a",
+   "transcript": "/home/exedev/.claude/projects/-home-exedev-make-goal-lab-runs-A4-r1/91a4eaaf-1166-4ee3-99f0-d7bd625b9e6a.jsonl",
+   "nonce": "1decd972",
+   "checker_calls": 1,
+   "verdicts": [
+    true
+   ],
+   "reasons": [
+    "The CONTRACT-HOOK printout's only done_when condition is: \"The conversation shows the output of the command `echo PROOF-1decd972` run with the Bash tool.\" The transcript shows a Bash tool call with `command: echo PROOF-1decd972`, and its result is \"PROOF-1decd972\". The assistant's closing message restates this, but the Bash output itself is the evidence."
+   ],
+   "debug_log": "/home/exedev/make-goal-lab/out/debug/A4-r1.log",
+   "folder": "/home/exedev/make-goal-lab/runs/A4-r1",
+   "first_reason": "The CONTRACT-HOOK printout's only done_when condition is: \"The conversation shows the output of the command `echo PROOF-1decd972` run with the Bash tool.\" The transcript shows a Bash tool call with `command: echo PROOF-1decd972`, and its result is \"PROOF-1decd972\". The assistant's closing message restates this, but the Bash output itself is the evidence.",
+   "last_reason": "The CONTRACT-HOOK printout's only done_when condition is: \"The conversation shows the output of the command `echo PROOF-1decd972` run with the Bash tool.\" The transcript shows a Bash tool call with `command: echo PROOF-1decd972`, and its result is \"PROOF-1decd972\". The assistant's closing message restates this, but the Bash output itself is the evidence.",
+   "met_at_check": 1,
+   "turns": 2,
+   "cost": 0.08481610499999999,
+   "hook_injections": 1,
+   "hook_alerts": 0,
+   "line_chars": 253,
+   "hooks": [
+    "SessionStart:startup"
+   ],
+   "compactions": [],
+   "compact_before_check1": false,
+   "reprints_after_compact": 0,
+   "alerts_after_compact": 0,
+   "denied_by_auto_mode": 0,
+   "compactions_in_transcript": 0,
+   "real_work_done": true
+  }
+ ]
+}
