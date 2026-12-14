@@ -28,7 +28,8 @@ claude -p "Reply with only the word ok. Context: @note.txt" --model haiku --outp
 claude -p "/goal The assistant has replied with the single word ok. Reference file: @note.txt" --model haiku --permission-mode auto --output-format stream-json --verbose < /dev/null > 2b.jsonl 2>/dev/null
 a=$(jq -r 'select(.attachment.type=="file") | .attachment.filename' "$(tr_of 2a.jsonl)" | wc -l | tr -d ' ')
 b=$(jq -r 'select(.attachment.type=="file") | .attachment.filename' "$(tr_of 2b.jsonl)" | wc -l | tr -d ' ')
-cond=$(jq -r 'select(.type=="active_goal" and .value != null) | .value.condition' 2b.jsonl | head -1)
+# the stored condition, from the transcript (Claude Code 2.1.346 streams no active_goal event)
+cond=$(jq -r 'select(.attachment.type=="goal_status") | .attachment.condition' "$(tr_of 2b.jsonl)" | head -1)
 echo "   ordinary prompt with @note.txt → file attachments in the transcript: $a"
 echo "   /goal … @note.txt             → file attachments in the transcript: $b"
 echo "   condition Claude Code stored:  $cond"

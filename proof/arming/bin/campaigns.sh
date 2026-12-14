@@ -20,7 +20,9 @@ started() {  # started <slug> <dir> <tag> <rc>: answer the trust prompt if neede
   local slug=$1 dir=$2 tag=$3 rc=$4
   if [ "$rc" = 4 ]; then
     echo "   launcher exit 4: Claude Code is asking whether to trust $dir. The proof driver answers it:"
-    printf '%s   $ %s send-keys -t goal-%s Enter      (option 1, "Yes, I trust this folder", is preselected)%s\n' "$DIM" "$T" "$slug" "$X"
+    printf '%s   $ %s send-keys -t goal-%s Down Enter      ("No, exit" is preselected; Down selects "Yes, I trust this folder")%s\n' "$DIM" "$T" "$slug" "$X"
+    $T send-keys -t "=goal-$slug:" Down; sleep 1
+    $T capture-pane -p -t "=goal-$slug:" | grep -q "❯ Yes, I trust this folder" || { echo "   'Yes' is not selected; not answering"; return 1; }
     $T send-keys -t "=goal-$slug:" Enter
     until $T capture-pane -p -t "=goal-$slug:" 2>/dev/null | grep -q "Goal set:"; do sleep 2; done; echo "   Goal set."
   elif [ "$rc" != 0 ]; then echo "   not started; see the launcher's message above"; return 1; fi
