@@ -98,7 +98,7 @@ ncost = sum(r["cost"] for r in res.values()); nruns = sum(len(r["runs"]) for r i
 css_player = open(os.path.join(W, "assets", "player.css")).read()
 js_player = open(os.path.join(W, "assets", "player.js.html")).read()
 body = open(os.path.join(W, "bin", "page_body.html")).read()
-body = (body.replace("@@CHAPTERS@@", chap_html).replace("@@CHECKS@@", checks_html).replace("@@FIGS@@", fig_html)
+body = (body.replace("@@PROMPTS@@", open(os.path.join(OUT, "prompts.html")).read()).replace("@@CHAPTERS@@", chap_html).replace("@@CHECKS@@", checks_html).replace("@@FIGS@@", fig_html)
         .replace("@@NCOST@@", f"{ncost:.2f}").replace("@@NRUNS@@", str(nruns)).replace("@@NCALLS@@", str(ncalls))
         .replace("@@NFIG@@", str(len(figs))).replace("@@DUR@@", f"{int(dur // 60)} min {int(dur % 60)} s")
         .replace("@@NCHAP@@", str(len(chap))))

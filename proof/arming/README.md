@@ -115,7 +115,7 @@ zero times in three the round before. Run a row several times before trusting a 
 | `bin/test-hook.sh`, `bin/verify-hook.sh` | the raw hook channels under test, and the verify hook |
 | `bin/basics.sh`, `bin/campaigns.sh`, `bin/monitor.py`, `bin/readback.sh` | basics, campaigns, outside monitor, independent read-back |
 | `bin/take.sh`, `bin/start-take.sh`, `bin/rawlog.py` | the recorded take |
-| `bin/figs.py`, `bin/render.py`, `bin/shoot.js`, `bin/build_page.py`, `bin/page*` | turn a take into the proof page |
+| `bin/figs.py`, `bin/render.py`, `bin/shoot.js`, `bin/prompts.py`, `bin/build_page.py`, `bin/page*` | turn a take into the proof page |
 | `contracts/` | the two campaign contracts: a 4-item rule and a 34-item rule |
 | `results/` | what the take of 2026-12-13 measured, one JSON per experiment |
 | `screenshots/` | the 21 annotated screenshots from that take |
@@ -133,6 +133,6 @@ only the 14 campaign checks.
 
 To record your own take: `lab.sh take`, then `tmux -L proof attach -t proof` to watch. To
 rebuild a page from it: `python3 bin/figs.py out/figs.json`, `python3 bin/render.py
-out/figs.json out/figs`, `node bin/shoot.js out/figs`, `python3 bin/build_page.py
-<dest>/index.html`. The page builder expects `assets/player.css` and
+out/figs.json out/figs`, `node bin/shoot.js out/figs`, `python3 bin/prompts.py`, `python3
+bin/build_page.py <dest>/index.html`. The page builder expects `assets/player.css` and
 `assets/player.js.html`, the inlined asciinema-player from proof-report's example page.
