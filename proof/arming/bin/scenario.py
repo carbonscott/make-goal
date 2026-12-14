@@ -1,7 +1,11 @@
 #!/usr/bin/env python3
 """Run one scenario of the proof matrix against the real Claude Code and print a live timeline.
 
-usage: scenario.py <scenario-id>          (PROOF_W = work folder holding matrix.json)
+usage: scenario.py <scenario-id>           run it
+       scenario.py --explain <scenario-id>  set it up and show the /goal line, hooks and script; run nothing
+
+Environment: PROOF_W (work folder, default ~/make-goal-lab), MG_SCRIPTS (make-goal's scripts/),
+PROOF_MODEL (orchestrator model, default sonnet), PROOF_COLS (timeline width; 0 = no cut).
 
 Each scenario starts `claude -p "/goal ..."` in a fresh folder with its own contract, reads
 Claude Code's own event stream (--output-format stream-json --include-hook-events) and shows:
@@ -10,12 +14,18 @@ verdict). Afterwards it measures the outcome from Claude Code's transcript and d
 compares it with the expectation written in matrix.json before the run, and saves
 out/results/<id>.json.
 """
-import glob, json, os, re, secrets, subprocess, sys, threading, time
+import glob, json, os, re, secrets, shutil, subprocess, sys, threading, time
 
-W = os.environ["PROOF_W"]
-MG = os.environ.get("MG_SCRIPTS", "/home/user/make-goal/scripts")
-BIN = os.path.join(W, "bin")
-COLS = int(os.environ.get("PROOF_COLS", "158"))
+HERE = os.path.dirname(os.path.abspath(__file__)); LAB = os.path.dirname(HERE)
+W = os.path.abspath(os.path.expanduser(os.environ.get("PROOF_W", "~/make-goal-lab")))
+MG = os.environ.get("MG_SCRIPTS") or os.path.normpath(os.path.join(LAB, "..", "..", "scripts"))
+BIN = HERE
+MODEL = os.environ.get("PROOF_MODEL", "sonnet")
+PROJECTS = os.path.join(os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude"), "projects")
+if os.environ.get("PROOF_COLS") is not None:
+    COLS = int(os.environ["PROOF_COLS"])            # 0 = never cut a line
+else:
+    COLS = (shutil.get_terminal_size().columns - 2) if sys.stdout.isatty() else 158
 C = dict(dim="\033[2m", b="\033[1m", cyan="\033[36m", yel="\033[33m", grn="\033[32m", red="\033[31m",
          mag="\033[35m", blu="\033[34m", x="\033[0m")
 lock = threading.Lock()
@@ -65,7 +75,7 @@ def say(prefix, tag, text, color=""):
     t = time.strftime("%H:%M:%S")
     line = f"{t} {prefix}{tag:<8} {text}"
     line = line.replace("\n", " ")
-    if len(line) > COLS:
+    if COLS and len(line) > COLS:
         line = line[:COLS - 1] + "…"
     with lock:
         sys.stdout.write(f"{color}{line}{C['x']}\n"); sys.stdout.flush()
@@ -136,7 +146,7 @@ def setup(sc, k):
 
 
 def transcript_of(sid):
-    g = glob.glob(os.path.expanduser(f"~/.claude/projects/*/{sid}.jsonl"))
+    g = glob.glob(os.path.join(PROJECTS, "*", f"{sid}.jsonl"))
     return g[0] if g else None
 
 
@@ -167,11 +177,12 @@ def run_one(sc, k, multi):
     env = dict(os.environ, MG_HOOK_LOG=hlog)
     if sc.get("cap"):
         env["CLAUDE_CODE_STOP_HOOK_BLOCK_CAP"] = str(sc["cap"])
-    cmd = ["claude", "-p", "/goal " + r["line"], "--model", "sonnet", "--append-system-prompt", r["rules"],
-           "--settings", r["settings"], "--max-budget-usd", "1.00", "--output-format", "stream-json", "--verbose",
+    # Permission mode and tools are passed explicitly, so a run does not depend on your own settings.
+    # auto is what `launch auto` uses; its classifier still judges Bash calls despite the allow rule.
+    cmd = ["claude", "-p", "/goal " + r["line"], "--model", MODEL, "--append-system-prompt", r["rules"],
+           "--settings", r["settings"], "--permission-mode", sc.get("mode", "auto"), "--allowedTools", "Bash,Read",
+           "--max-budget-usd", "1.00", "--output-format", "stream-json", "--verbose",
            "--include-hook-events", "--debug-file", dbg]
-    if sc.get("mode"):
-        cmd += ["--permission-mode", sc["mode"]]
     shown = f'claude -p "/goal {r["line"]}"'
     say(px, "RUN", shown + (f"  --settings {os.path.basename(r['settings'])}" if r["has_hooks"] else "  (no hooks)"), C["dim"])
     p = subprocess.Popen(cmd, cwd=r["dir"], env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
@@ -267,7 +278,8 @@ def run_one(sc, k, multi):
     nonce = r["nonce"]
     real_cmds = [t for t in tools if f"PROOF-{nonce}" in (t["cmd"] or "")]
     res = dict(run=r["rid"], session=sid, transcript=tp, nonce=nonce, checker_calls=calls,
-               verdicts=[v["met"] for v in rows], first_reason=(rows[0]["reason"] if rows else None),
+               verdicts=[v["met"] for v in rows], reasons=[v["reason"] for v in rows], debug_log=dbg, folder=r["dir"],
+               first_reason=(rows[0]["reason"] if rows else None),
                last_reason=(rows[-1]["reason"] if rows else None), met_at_check=met_at, turns=turns, cost=cost,
                hook_injections=sum(1 for h in hook_runs if h["kind"] != "silent"),
                hook_alerts=sum(1 for h in hook_runs if h["alert"]), line_chars=len(r["line"]))
@@ -333,9 +345,34 @@ def judge(sc, runs):
     raise SystemExit(f"unknown expectation {kind}")
 
 
+def explain(sc):
+    r = setup(sc, 0)
+    b = C["b"]; x = C["x"]
+    print(f"{b}{sc['id']} · {sc['title']}{x}")
+    print(f"  mechanism : {sc['config']}\n  setup     : {sc['setup']}\n  expected  : {sc['expect_text']}")
+    print(f"  runs      : {sc.get('repeats', 1)} · permission mode {sc.get('mode', 'auto')} · orchestrator {MODEL}")
+    print(f"\n{b}1. The contract on disk{x} ({r['dir']}/.goal/x.json)")
+    print("   " + open(os.path.join(r["dir"], ".goal", "x.json")).read())
+    print(f"\n{b}2. The /goal line{x}: this, and only this, is the checker's condition ({len(r['line'])} characters)")
+    print("   /goal " + r["line"])
+    st = json.load(open(r["settings"]))
+    print(f"\n{b}3. Hooks armed with --settings{x}" + ("" if st else ": none"))
+    if st:
+        print("   " + json.dumps(st, indent=2).replace("\n", "\n   "))
+    print(f"\n{b}4. What the orchestrator is told{x} (appended to its system prompt; the checker never sees this)")
+    print("   " + r["rules"].replace("\n", "\n   "))
+    f = os.path.join(LAB, "results", sc["id"] + ".json")
+    if os.path.exists(f):
+        m = json.load(open(f))
+        print(f"\n{b}5. What the recorded take measured{x} ({m['finished']}): {m['measured']} → {m['verdict']}")
+    shutil.rmtree(r["dir"], ignore_errors=True)
+
+
 def main():
+    matrix = json.load(open(os.path.join(LAB, "matrix.json")))
+    if sys.argv[1] == "--explain":
+        return explain(next(s for s in matrix["scenarios"] if s["id"] == sys.argv[2]))
     sid = sys.argv[1]
-    matrix = json.load(open(os.path.join(W, "matrix.json")))
     sc = next(s for s in matrix["scenarios"] if s["id"] == sid)
     n = sc.get("repeats", 1)
     bar = "━" * 3

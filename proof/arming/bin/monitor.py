@@ -1,12 +1,18 @@
 #!/usr/bin/env python3
 """Watch the two launcher-started campaigns from outside: read Claude Code's transcripts and the
 ledger files, print checker verdicts, hook printouts and iterations, and snapshot the TUI panes."""
-import glob, json, os, subprocess, sys, time
-W = os.environ["PROOF_W"]; OUT = os.path.join(W, "out"); T = ["tmux", "-L", "proof"]
+import glob, json, os, re, subprocess, sys, time
+W = os.path.abspath(os.path.expanduser(os.environ.get("PROOF_W", "~/make-goal-lab"))); OUT = os.path.join(W, "out")
+T = ["tmux", "-L", os.environ.get("PROOF_TMUX", "proof")]
+PROJECTS = os.path.join(os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude"), "projects")
+os.makedirs(os.path.join(OUT, "shots", "periodic"), exist_ok=True)
 CAMP = [dict(tag="inline", slug="fizz", dir=os.path.join(W, "demo", "e-inline"), col="\033[36m"),
         dict(tag="hooks ", slug="fizzlong", dir=os.path.join(W, "demo", "e-hooks"), col="\033[35m")]
 X = "\033[0m"; start = time.time()
-LAUNCH = float(open(os.path.join(OUT, "launch.epoch")).read())
+try:
+    LAUNCH = float(open(os.path.join(OUT, "launch.epoch")).read())
+except (FileNotFoundError, ValueError):
+    LAUNCH = 0.0
 def say(c, tag, text, color=None):
     line = f"{time.strftime('%H:%M:%S')} [{c['tag']}] {tag:<9} {text}".replace("\n", " ")
     print((color or c["col"]) + line[:157] + X, flush=True)
@@ -16,8 +22,9 @@ def snap(name, c):
         subprocess.run(T + ["capture-pane", "-p", "-e", "-t", f"=goal-{c['slug']}:"], stdout=f)
     open(os.path.join(OUT, "shots", name + ".time"), "w").write(time.strftime("%H:%M:%S", time.gmtime()))
 def transcript(c):
-    g = glob.glob(os.path.expanduser("~/.claude/projects/*" + os.path.basename(W) + "-demo-" + os.path.basename(c["dir"]) + "/*.jsonl"))
-    g = [f for f in g if os.path.getmtime(f) >= LAUNCH - 5]
+    # Claude Code keeps a session's transcript under projects/<the folder's real path, non-alphanumerics as dashes>/
+    d = os.path.join(PROJECTS, re.sub(r"[^A-Za-z0-9]", "-", os.path.realpath(c["dir"])))
+    g = [f for f in glob.glob(os.path.join(d, "*.jsonl")) if os.path.getmtime(f) >= LAUNCH - 5]
     return max(g, key=os.path.getmtime) if g else None
 for c in CAMP:
     c.update(verdicts=0, hooks=0, iters=0, agents=0, met=False, t_met=None)

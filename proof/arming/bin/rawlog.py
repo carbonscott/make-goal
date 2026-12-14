@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Follow Claude Code's own debug logs and print the goal-checker lines, unformatted, with the run id."""
 import glob, os, sys, time
-W = os.environ["PROOF_W"]; pos = {}
+W = os.path.abspath(os.path.expanduser(os.environ.get("PROOF_W", "~/make-goal-lab"))); pos = {}
 KEEP = ("Hooks: Querying model", "Hooks: Prompt hook condition", "source=hook_prompt")
 print("\033[1mClaude Code's own debug log, filtered to the goal checker (raw lines; the prefix is the run id)\033[0m", flush=True)
 while True:
