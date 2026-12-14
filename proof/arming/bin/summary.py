@@ -12,8 +12,8 @@ for f in sorted(glob.glob(os.path.join(RES, "[A-Z][0-9].json"))):
     print("%-4s %-52s %-44s %s%s%s" % (r["id"], r["expected"][:52], r["measured"][:44], col[r["verdict"]], r["verdict"], X))
 try:
     for c in json.load(open(os.path.join(os.path.dirname(RES) if len(sys.argv) < 2 else RES, "campaigns.json"))):
-        print("%-4s %-52s %-44s %s%s%s" % ("E", f"campaign {c['slug']} ({c['tag'].strip()}) reaches MET",
-              f"met={c['met']} checks={c['verdicts']} printouts={c['hooks']} iters={c['iters']}"[:44], col["PASS" if c["met"] else "FAIL"], "PASS" if c["met"] else "FAIL", X))
+        print("%-4s %-52s %-44s %s%s%s" % ("E", f"campaign {c['slug']} ({c['tag']}) reaches MET",
+              f"met={c['met']} checks={c['verdicts']} prints={c['hooks']} compactions={c.get('compactions', 0)}"[:44], col["PASS" if c["met"] else "FAIL"], "PASS" if c["met"] else "FAIL", X))
 except FileNotFoundError:
     pass
 print("\033[1mtotals:", " · ".join(f"{k} {v}" for k, v in sorted(tot.items())), "\033[0m")

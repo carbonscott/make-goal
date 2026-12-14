@@ -6,6 +6,9 @@ LAB=$(cd "$(dirname "$0")/.." && pwd); BIN=$LAB/bin
 export PROOF_W=${PROOF_W:-$HOME/make-goal-lab} LANG=${LANG:-C.UTF-8} TZ=UTC
 export MG_SCRIPTS=${MG_SCRIPTS:-$(cd "$LAB/../../scripts" && pwd)}
 export MG_HOOK_LOG=$PROOF_W/out/hook-campaigns.log
+export MG_SKILL_DIR=${MG_SKILL_DIR:-$(cd "$MG_SCRIPTS/.." && pwd)}
+# PROOF_PY_BIN: a bin folder whose python3 has pytest, put first on PATH for every pane and session
+[ -n "${PROOF_PY_BIN:-}" ] && export PATH=$PROOF_PY_BIN:$PATH
 W=$PROOF_W; OUT=$W/out; mkdir -p "$OUT/shots/periodic" "$W/demo"
 [ -e "$OUT/take.done" ] || [ -e "$OUT/chapters.tsv" ] && { echo "$OUT already holds a take; move it away first (mv $OUT $OUT.old)"; exit 1; }
 tmux -L proof kill-server 2>/dev/null; tmux -L rec kill-server 2>/dev/null; sleep 1
