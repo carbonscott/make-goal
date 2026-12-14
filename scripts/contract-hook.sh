@@ -9,8 +9,8 @@
 # hook's plain stdout to the conversation.
 #
 # A contract whose sha256 no longer matches the pin is not printed. A notice is printed in its
-# place, which tells the checker that nothing can be confirmed until the armed contract is back:
-# an edited contract stops the loop from finishing instead of changing what finishes it.
+# place, so an edited contract never changes what finishes the goal. The notice asks the checker
+# to judge the goal not met; in tests it still sometimes said MET once the original rule was met.
 # MG_HOOK_LOG=<file> appends one line per call, for tests.
 set -u
 contract=${1:-}; pin=${2:-}
