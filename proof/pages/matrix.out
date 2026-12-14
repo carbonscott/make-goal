@@ -1,0 +1,52 @@
+== commit b0a4310 · 2026-12-14T23:04:59Z · Python 3.12.3 · host indigo-galaxy.exe.xyz
+
+== 1. default on this exe.dev VM: banner
+PORT 8765   serving /tmp/claude-1000/s/162905503617/scratchpad/proof/r1
+  on this machine  http://localhost:8765/
+  port forward     ssh -L 8765:localhost:8765 indigo-galaxy.exe.xyz   then open http://localhost:8765/
+  public link      https://indigo-galaxy.exe.xyz:8765/   (exe.dev: log in to the VM to open it)
+  answers go to    /tmp/claude-1000/s/162905503617/scratchpad/proof/r1/answers.json
+listening: *:8765 
+
+== 2. guards (default mode)
+GET /                                   200
+POST answers from this machine          200
+POST with a foreign Origin              403
+POST from 10.42.0.42, no login header       403
+POST from 10.42.0.42, X-ExeDev-UserID set   200
+POST body not JSON                      400
+POST body over 1 MiB                    413
+POST to another path                    404
+
+== 3. port taken: a second server on the same folder
+PORT 8766   serving /tmp/claude-1000/s/162905503617/scratchpad/proof/r2
+
+== 4. --local
+PORT 8765   serving /tmp/claude-1000/s/162905503617/scratchpad/proof/r1
+  on this machine  http://localhost:8765/
+  port forward     ssh -L 8765:localhost:8765 indigo-galaxy.exe.xyz   then open http://localhost:8765/
+  answers go to    /tmp/claude-1000/s/162905503617/scratchpad/proof/r1/answers.json
+listening: 127.0.0.1:8765 
+GET from 10.42.0.42                         000  (000 = refused)
+GET from this machine                   200
+
+== 5. --until-sent: exits when done:true arrives
+after a save: still running
+{"saved": true, "done": true, "host": "indigo-galaxy", "file": "/tmp/claude-1000/s/162905503617/scratchpad/proof/r1/answers.json", "at": "2026-12-14T23:05:03Z"}
+after Send: exited with 0
+SENT 2026-12-14T23:05:03Z -> /tmp/claude-1000/s/162905503617/scratchpad/proof/r1/answers.json
+
+== 6. no index.html
+no index.html in /tmp/claude-1000/s/162905503617/scratchpad/proof/empty
+exit 1
+== 7. a host with no public route (getfqdn patched to build-box.example.org)
+PORT 8765   serving /tmp/claude-1000/s/162905503617/scratchpad/proof/r1
+  on this machine  http://localhost:8765/
+  port forward     ssh -L 8765:localhost:8765 build-box.example.org   then open http://localhost:8765/
+  answers go to    /tmp/claude-1000/s/162905503617/scratchpad/proof/r1/answers.json
+listening: 127.0.0.1:8765
+== 8. exe.dev host, port outside 3000-9999 (--port 12000)
+PORT 12000   serving /tmp/claude-1000/s/162905503617/scratchpad/proof/r1
+  on this machine  http://localhost:12000/
+  port forward     ssh -L 12000:localhost:12000 indigo-galaxy.exe.xyz   then open http://localhost:12000/
+  answers go to    /tmp/claude-1000/s/162905503617/scratchpad/proof/r1/answers.json

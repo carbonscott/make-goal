@@ -1,0 +1,80 @@
+<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>protocol test</title><style>
+body{font:16px/1.5 system-ui;max-width:40rem;margin:2rem auto;padding:0 1rem 8rem} .card{border:1px solid #ccc;border-radius:10px;padding:1rem;margin:1rem 0;transition:opacity .3s}
+body.focus .card:not(.lit){opacity:.4} .card.lit{border-color:#0b6a86} [aria-pressed=true]{background:#0b6a86;color:#fff}
+button{font:inherit;padding:.4rem .8rem;border-radius:7px;border:1px solid #0b6a86;background:#fff} textarea{width:100%;margin-top:.5rem}
+#bar{position:fixed;bottom:0;left:0;right:0;background:#fff;border-top:1px solid #ccc;padding:.6rem;display:flex;gap:.5rem;align-items:center} #status{flex:1;font-size:.85rem;color:#555}
+</style></head><body class="focus" data-page="demo-r1" data-round="1">
+<h1>Round 1: protocol test</h1>
+<section class="card" data-id="scope" data-title="How wide should the interview range?"><h2>How wide should the interview range?</h2>
+<button data-choice="four">Just the four</button> <button data-choice="wide">Wide</button><textarea data-comment></textarea></section>
+<section class="card" data-id="judge" data-title="Could a judge program check the end state?"><h2>Could a judge program check the end state?</h2>
+<button data-choice="yes">Yes, judge-tests.py</button> <button data-choice="no">No</button><textarea data-comment></textarea></section>
+<section class="card" data-id="enough" data-title="Do I know enough to draft?"><h2>Do I know enough to draft?</h2><p>My judgement: yes.</p>
+<button data-choice="draft">Draft now</button> <button data-choice="more">Another round</button><textarea data-comment></textarea></section>
+<div id="bar"><span id="status">Nothing yet.</span><button id="focus">Focus</button><button id="copy">Copy as text</button><button id="send">Send</button></div>
+<script>
+const PAGE = document.body.dataset.page, ROUND = +document.body.dataset.round;
+const cards = [...document.querySelectorAll('.card')];
+let state = { page: PAGE, round: ROUND, updated_at: null, done: false, answers: {} }, timer = 0;
+const say = t => document.querySelector('#status').textContent = t;
+
+function readable() {
+  return cards.map((c, i) => {
+    const a = state.answers[c.dataset.id] || {}, b = a.choice && c.querySelector(`[data-choice="${a.choice}"]`);
+    return `## ${i + 1}. ${c.dataset.title}\n- answer: ${b ? b.textContent.trim() : '(none)'}\n- comment: ${a.comment || '(none)'}`;
+  }).join('\n\n');
+}
+function paint() {
+  for (const c of cards) {
+    const a = state.answers[c.dataset.id] || {}, t = c.querySelector('[data-comment]');
+    c.querySelectorAll('[data-choice]').forEach(b => b.setAttribute('aria-pressed', b.dataset.choice === a.choice));
+    if (t && t !== document.activeElement) t.value = a.comment || '';
+  }
+}
+async function save() {
+  state.readable = readable();
+  try {
+    const r = await fetch('answers', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(state) });
+    if (!r.ok) throw new Error(r.status);
+    const j = await r.json(); say(`Saved ${j.at} to ${j.host}:${j.file}`); return true;
+  } catch (e) { say(`Not saved (${e.message}). Your answers stay in this browser; use Copy as text.`); return false; }
+}
+function set(id, key, value) {
+  (state.answers[id] ||= {})[key] = value;
+  state.updated_at = new Date().toISOString();
+  localStorage.setItem(PAGE, JSON.stringify(state));
+  paint(); clearTimeout(timer); timer = setTimeout(save, 500);
+}
+document.addEventListener('click', e => {
+  const b = e.target.closest('[data-choice]'); if (!b) return;
+  const id = b.closest('.card').dataset.id, now = (state.answers[id] || {}).choice;
+  set(id, 'choice', now === b.dataset.choice ? '' : b.dataset.choice);
+});
+document.addEventListener('input', e => {
+  if (e.target.matches('[data-comment]')) set(e.target.closest('.card').dataset.id, 'comment', e.target.value);
+});
+document.querySelector('#send').onclick = async () => {
+  clearTimeout(timer); state.done = true;
+  if (await save()) say('Sent. You can go back to the conversation.'); else state.done = false;
+};
+document.querySelector('#copy').onclick = () => navigator.clipboard.writeText(readable()).then(() => say('Copied as text.'));
+
+// Focus mode: light the card nearest the middle of the screen. CSS: body.focus .card:not(.lit) { opacity: .4 }
+function light() {
+  const mid = innerHeight * 0.42; let best = null, gap = Infinity;
+  for (const c of cards) { const r = c.getBoundingClientRect(), d = r.top > mid ? r.top - mid : r.bottom < mid ? mid - r.bottom : 0; if (d < gap) { gap = d; best = c; } }
+  cards.forEach(c => c.classList.toggle('lit', c === best));
+}
+addEventListener('scroll', () => requestAnimationFrame(light), { passive: true });
+document.querySelector('#focus').onclick = () => document.body.classList.toggle('focus');
+
+(async () => {   // resume from the newer of the server's copy and this browser's
+  const there = await fetch('answers.json', { cache: 'no-store' }).then(r => r.ok ? r.json() : null).catch(() => null);
+  const here = JSON.parse(localStorage.getItem(PAGE) || 'null');
+  const best = [there, here].filter(s => s && s.page === PAGE).sort((a, b) => String(b.updated_at).localeCompare(String(a.updated_at)))[0];
+  if (best) state = best;
+  paint(); light();
+})();
+</script>
+</body></html>

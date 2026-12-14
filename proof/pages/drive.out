@@ -1,0 +1,21 @@
+page errors: []
+PASS  a choice and a comment are saved
+      {"scope": {"choice": "wide", "comment": "as many as it takes"}, "judge": {"choice": "yes"}}
+PASS  readable carries labels, not ids
+      ## 1. How wide should the interview range? | - answer: Wide | - comment: as many as it takes
+PASS  status says where it saved
+      Saved 2026-12-14T23:05:42Z to indigo-galaxy:/tmp/claude-1000/s/162905503617/scratchpad/proof/r1/answers.json
+PASS  reload resumes from the server's copy
+      wide pressed, comment back
+PASS  a fresh browser resumes from the server's copy (another device)
+      judge: yes pressed
+PASS  focus mode lights one card; the button turns it off
+      lit=[False, True, False], off after click=True
+PASS  Copy as text puts the answers on the clipboard
+      - answer: Wide
+PASS  Send: done is true and the server exits 0
+      done=True, exit=0, status='Sent. You can go back to the conversation.'
+PASS  server gone: the page says so and keeps the answer
+      Not saved (Failed to fetch). Your answers stay in this browser; use Copy as text.
+PASS  round 2 in the same folder starts empty (old answers.json is round 1's)
+      pressed buttons=0
