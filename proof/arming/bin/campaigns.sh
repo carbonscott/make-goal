@@ -2,7 +2,9 @@
 # campaigns.sh arm|launch|skill|watch|stop — the end-to-end campaigns, through the real launcher.
 #   arm     copy the 34-item contract into $PROOF_W/demo/e-long, arm it with arm-goal.sh, show what that wrote
 #   launch  start it with launch-tmux.sh in a private tmux server (tmux -L $PROOF_TMUX), with
-#           CLAUDE_CODE_AUTO_COMPACT_WINDOW=$PROOF_LONG_WINDOW (default 60000) so it compacts mid-campaign
+#           CLAUDE_CODE_AUTO_COMPACT_WINDOW=$PROOF_LONG_WINDOW (default 140000) so it compacts mid-campaign.
+#           An interactive Opus session starts near 56,000 tokens; below 100,000 the override compacts at a
+#           fixed ~67,000, which such a session would hit again right after every compaction.
 #   skill   the make-goal skill itself, headless: draft, approve, write, arm, "launch auto" (skill-e2e.sh)
 #   watch   print checker verdicts, hook printouts, compactions and ledger iterations from outside
 #   stop    end the sessions
@@ -11,7 +13,7 @@
 set -u
 LAB=$(cd "$(dirname "$0")/.." && pwd); W=${PROOF_W:-$HOME/make-goal-lab}; OUT=$W/out
 MG=${MG_SCRIPTS:-$(cd "$LAB/../../scripts" && pwd)}; SOCK=${PROOF_TMUX:-proof}; T="tmux -L $SOCK"
-MODE=${PROOF_MODE:-auto}; WIN=${PROOF_LONG_WINDOW:-60000}
+MODE=${PROOF_MODE:-auto}; WIN=${PROOF_LONG_WINDOW:-140000}
 mkdir -p "$OUT" "$W/demo"; cd "$W" || exit 1
 DIM=$'\033[2m'; X=$'\033[0m'
 started() {  # started <slug> <dir> <tag> <rc>: answer the trust prompt if needed, wait for "Goal set:", record the process

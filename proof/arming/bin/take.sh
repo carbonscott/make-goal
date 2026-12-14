@@ -45,7 +45,7 @@ if [ -z "${PROOF_SKIP_CAMPAIGNS:-}" ]; then
   hd "E · the 34-item contract: arm-goal.sh, then launch-tmux.sh with auto-compaction forced"
   bash "$BIN/campaigns.sh" arm
   sleep 1; snap E1-arming; sleep 4
-  chap "E · launch-tmux.sh starts it, compaction window 60000"
+  chap "E · launch-tmux.sh starts it with auto-compaction forced"
   bash "$BIN/campaigns.sh" launch
   sleep 1; snap E2-launch; sleep 4
 
