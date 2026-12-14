@@ -16,7 +16,7 @@ From a rough goal, the skill writes four files into `.goal/` in your working dir
 - **`.goal/<slug>.goal_cast.md`** — how each iteration delegates: the budget, which model and effort each launch gets, and a guard that stops looping subagents. The default `basic` cast rates each task and picks from Opus medium/high/xhigh or Sonnet medium/high, while any launch that checks work stays fixed at Opus xhigh. For campaigns that need named roles, the skill proposes one of the casts in [`references/casts/`](references/casts/) (advisor-worker, implementer-runner, reviewer-fixer, actor-judge) and fills its numbers in for you.
 - **`.goal/<slug>.claims.json`** — the campaign's key claims (typically 5–15), maintained every iteration. Each claim carries a provenance of `verified` (evidence cites a checkable artifact you surfaced yourself — a SHA, a PR number, output you printed from your own run), `inherited` (the evidence you hold is a report rather than the artifact: an external source, or a subagent's account of its own work), or `inferred` (reasoning only) — lookups against the campaign record, not confidence scores. The reviewer derives their own queue from the tags — `inferred` and `inherited` claims first. The file exists to give the reviewer a provenance record to triage.
 
-Then it arms the checker (see below) and prints the exact command to start the loop, from a terminal in that folder:
+While it asks, it keeps its interview and draft pages in `.goal/<slug>.page/`. Then it arms the checker (see below) and prints the exact command to start the loop, from a terminal in that folder:
 
 ```
 claude --settings .goal/<slug>.settings.json "/goal work until all done_when conditions are met, as stated by the CONTRACT-HOOK printout with sha256 <pin> in this conversation. …"
@@ -49,9 +49,18 @@ Inside Claude Code:
 /make-goal <rough goal description>
 ```
 
-Rough is fine — the skill runs a short interview to fill any missing pieces (goal type, measurable end state, proof, guardrails), applies sensible defaults (2–5 subagents per iteration, at least 3 iterations, stop after 9 turns, a running claims file, the `basic` goal-cast and the delegation guard), shows the delegation and model choice for you to confirm, does an evaluator dry-run to confirm the condition is judgeable from text, and asks for your approval before writing anything.
+Rough is fine. The skill interviews you in rounds of web pages it serves (see Pages below): one question per card, with choices to tap and a comment box. It fills any missing pieces (goal type, measurable end state, proof, guardrails), asks whether a judge program (`judge-<what>.py`, printing PASS or FAIL) could check each end state, and ranges wider for as many rounds as it takes. Then it serves a draft page: each done_when item written for a person to read and marked keep, change or drop, the defaults (2–5 subagents per iteration, at least 3 iterations, stop after 9 turns, a running claims file, the `basic` goal-cast and the delegation guard) as controls you can change, and an evaluator dry-run that confirms the condition is judgeable from text. It writes nothing until you approve, on the page or in the conversation, and it launches only when you say so in the conversation.
 
-You can also hand it a fully pre-written condition — it still wraps it in the contract schema, validates it, and runs the dry-run.
+You can also hand it a fully pre-written condition — it still wraps it in the contract schema, validates it, runs the dry-run, and serves the draft page.
+
+## Pages
+
+The skill asks through pages in place of long printouts: a person attends to one spot at a time, so each question gets its own card. [`scripts/serve.py`](scripts/serve.py) (Python standard library only) serves a goal's pages from `.goal/<slug>.page/` and saves every answer to `answers.json` there as you give it, so you can stop and come back, on another device too. Pressing Send ends the round; the next round is built from your answers. It takes port 8765 or the next free one, and prints how to reach it:
+
+- **Port forwarding**, always: `ssh -L 8765:localhost:8765 <host>`, then open http://localhost:8765/.
+- **A public link** when there is one: a link the host itself offers (today, an exe.dev VM's own HTTPS link), or a tunnel such as `cloudflared` when one is installed.
+
+How pages are built, the answer protocol and the judge-program notes are in [`references/pages.md`](references/pages.md).
 
 ## Example contract (excerpt)
 
