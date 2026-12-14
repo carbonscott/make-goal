@@ -23,6 +23,7 @@ slug=${1:-}; want=${2:-auto}
 contract=".goal/$slug.json"
 [ -f "$contract" ] || { echo "no $contract in $PWD" >&2; exit 1; }
 here=$(cd "$(dirname "$0")" && pwd)
+sha256() { if command -v sha256sum >/dev/null; then sha256sum "$@"; else shasum -a 256 "$@"; fi; }
 
 inline=$(jq -r --arg c "$contract" '
   "work until all of these done_when conditions are met: "
@@ -38,7 +39,7 @@ case $mode in
     [ "$chars" -le "$LIMIT" ] || { echo "inline line is $chars characters, over /goal's $LIMIT; use hooks" >&2; exit 1; }
     line=$inline; rm -f ".goal/$slug.settings.json" ;;
   hooks)
-    pin=$(sha256sum "$contract" | cut -c1-12)
+    pin=$(sha256 "$contract" | cut -c1-12)
     line="work until all done_when conditions are met, as stated by the CONTRACT-HOOK printout with sha256 $pin in this conversation. That printout is the authoritative copy of the contract: judge against it, never against the assistant's own restatement or display of the file, nor against a printout with another sha256. The contract is @$contract"
     cmd="bash $(printf '%q' "$here/contract-hook.sh") $(printf '%q' "$PWD/$contract") $pin"
     jq -n --arg c "$cmd" '{hooks: {

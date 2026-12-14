@@ -24,6 +24,17 @@ Then it prints the exact command to start the loop:
 
 Or say **launch** (or "write it and launch", or "launch auto" to pick a permission mode) and the skill starts the campaign for you with [`scripts/launch-tmux.sh`](scripts/launch-tmux.sh): a fresh Claude Code session in tmux session `goal-<slug>`, with Remote Control on and `/goal` as its first message. Attach with `tmux attach -t goal-<slug>`, or open the Remote Control session of the same name. The script never answers Claude Code's folder-trust prompt; if the folder isn't trusted yet, it tells you to attach and decide, and the campaign starts once you trust it. Without tmux, it prints the plain command instead.
 
+## Arming the checker (opt-in)
+
+`/goal` keeps the typed line as its condition and never opens the contract file, so its checker knows `done_when` only from what the running agent shows it. Two scripts hand it an honest copy:
+
+```bash
+bash ~/.claude/skills/make-goal/scripts/arm-goal.sh <slug>          # from the folder that holds .goal/
+bash ~/.claude/skills/make-goal/scripts/launch-tmux.sh <slug> auto
+```
+
+[`arm-goal.sh`](scripts/arm-goal.sh) writes the rule (`done_when` and `bound`) into the `/goal` line itself when it fits `/goal`'s 4,000-character limit. When it does not, it writes `.goal/<slug>.settings.json`, which arms [`contract-hook.sh`](scripts/contract-hook.sh) to print the rule from disk at session start and after each ledger change, and it pins the contract's sha256 in the line. The launcher uses the armed line, and passes `--settings` when that file exists; without arming it behaves as before. The skill does not call `arm-goal.sh` yet: run it yourself after the contract is written. The experiments behind it are on branch [`proof-assets/arming`](https://github.com/carbonscott/make-goal/tree/proof-assets/arming/proof/arming).
+
 ## Install
 
 Clone the repo into your Claude Code skills folder. The skill needs `references/` next to `SKILL.md`, so copy or link the whole directory:

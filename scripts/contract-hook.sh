@@ -13,6 +13,7 @@ set -u
 contract=${1:-}; pin=${2:-}
 [ -n "$contract" ] && [ -n "$pin" ] || exit 0
 in=$(cat)
+sha256() { if command -v sha256sum >/dev/null; then sha256sum "$@"; else shasum -a 256 "$@"; fi; }
 event=$(jq -r '.hook_event_name // empty' <<<"$in" 2>/dev/null) || exit 0
 log() { [ -n "${MG_HOOK_LOG:-}" ] && printf '%s %s %s\n' "$(date +%H:%M:%S)" "$event" "$1" >> "$MG_HOOK_LOG"; return 0; }
 
@@ -22,8 +23,8 @@ log() { [ -n "${MG_HOOK_LOG:-}" ] && printf '%s %s %s\n' "$(date +%H:%M:%S)" "$e
 base=${contract%.json}; rel=".goal/${contract##*/}"
 ledger=$base.ledger.json; state=$base.hook_state
 sid=$(jq -r '.session_id // "-"' <<<"$in")
-now=$(sha256sum "$contract" 2>/dev/null | cut -c1-${#pin})
-seen="$sid $( [ -f "$ledger" ] && sha256sum "$ledger" | cut -c1-16 || echo none ) ${now:-missing}"
+now=$(sha256 "$contract" 2>/dev/null | cut -c1-${#pin})
+seen="$sid $( [ -f "$ledger" ] && sha256 "$ledger" | cut -c1-16 || echo none ) ${now:-missing}"
 if [ "$event" = PostToolUse ] && [ "$(cat "$state" 2>/dev/null)" = "$seen" ]; then exit 0; fi
 printf '%s\n' "$seen" > "$state"
 
