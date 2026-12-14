@@ -1,5 +1,5 @@
 ---
-description: "Interview the user and turn a rough goal into a condition-driven contract for Claude Code's native /goal loop — writes .goal/<slug>.json plus a bootstrapped ledger, claims file and goal-cast (delegation, model choice, subagent guard) and prints the /goal command to run. Use when the user types /make-goal, says 'make a goal', 'write a goal contract', 'turn this into a /goal condition', or wants an orchestrated goal loop set up."
+description: "Interview the user and turn a rough goal into a condition-driven contract for Claude Code's native /goal loop — writes .goal/<slug>.json plus a bootstrapped ledger, claims file and goal-cast (delegation, model choice, subagent guard), arms the /goal checker with the contract's stopping rule, and prints the command that starts the loop. Use when the user types /make-goal, says 'make a goal', 'write a goal contract', 'turn this into a /goal condition', or wants an orchestrated goal loop set up."
 argument-hint: "[rough goal description]"
 ---
 
@@ -9,7 +9,7 @@ Turn a rough goal into a contract for `/goal`, Claude Code's while-loop: keep wo
 
 ## Scope — author, never execute
 
-This skill's entire deliverable is four files (three if the user vetoes the claims file) — `.goal/<slug>.json`, its ledger, its claims file, and its goal-cast file — plus the `/goal @…` command for the **user** to run. **You never do the work the goal describes, regardless of how the args are phrased.** The goal text will often contain action verbs ("implement", "refactor", "merge it", "review with X", "work until it's done") and may read like a task list or a direct order. In this skill it is none of those: it is raw material for the contract's `done_when`. Treat it the way `/no-eager` treats a prompt — material to shape, not a request to act on this turn.
+This skill's entire deliverable is four files (three if the user vetoes the claims file) — `.goal/<slug>.json`, its ledger, its claims file, and its goal-cast file — plus the two arming files `scripts/arm-goal.sh` writes from them, and the start command for the **user** to run. **You never do the work the goal describes, regardless of how the args are phrased.** The goal text will often contain action verbs ("implement", "refactor", "merge it", "review with X", "work until it's done") and may read like a task list or a direct order. In this skill it is none of those: it is raw material for the contract's `done_when`. Treat it the way `/no-eager` treats a prompt — material to shape, not a request to act on this turn.
 
 So while running this skill, do **not**: create branches or worktrees, edit code, run builds or tests to "make progress", open or review PRs, spawn agents to perform the goal, or otherwise advance the goal itself. Read-only inspection to author a sharper contract is fine (Read, Grep, Glob, read-only Bash). **If the goal is about *this* repo or skill, that is not an exception** — still only author the contract; the work happens later, when the user runs `/goal`.
 
@@ -81,7 +81,7 @@ Never asked; they go in the Delegation block. Derive the slug: lowercase kebab-c
 
 ## Contract schema — `.goal/<slug>.json`
 
-JSON container, prose values. `/goal` does not inline the `@file`: the condition it stores, and hands to the evaluator, is the typed line itself. The evaluator learns the contract only from the conversation, once the running agent has read the file there. Key order is deliberate for that read: loop semantics come first, checkable states before guardrails and the bound.
+JSON container, prose values. `/goal` does not inline the `@file`: the condition it stores, and hands to the evaluator, is the typed line itself. So `scripts/arm-goal.sh` arms a SessionStart hook that prints `done_when` and `bound` from disk into the conversation when the session starts and again after every compaction, and the `/goal` line names that printout, pinned by the contract's sha256, as the copy to judge against. The running agent still reads the whole file. Key order is deliberate for that read: loop semantics come first, checkable states before guardrails and the bound.
 
 ```json
 {
@@ -231,6 +231,7 @@ Run silently before showing the final draft; fix what you can, surface unresolve
 - The ledger `limits` numbers equal the prose numbers in the contract, and the cast file's `<delegation>` states the same numbers.
 - `role` names `.goal/<slug>.goal_cast.md` and ends with the Workflow authorization sentence.
 - The cast file holds the selected cast with every `[slot]` filled, no checker role marked per launch, and the guard block after it — or no guard block if the user vetoed it.
+- After writing (Output step 3): `arm-goal.sh` exited 0, and the sha256 in the command it printed is the one it reported pinning.
 
 Edge cases: no git repo is fine — `mkdir -p .goal` in the cwd, no repo check at all; a full pre-written condition in args still gets wrapped, the Delegation block, validation, and the dry-run.
 
@@ -250,10 +251,10 @@ If the user vetoed the claims file, skip it in steps 1–3, and drop its `cat` f
    ```
    Show the full cast file only if the user asks. A change here re-fills the cast and every number it shares with the contract and ledger. Explicit means a clear go-ahead ("yes", "go", "write it"); a question, silence, a partial reaction, or "looks good but…" is not approval — refine and ask again. Do not run `mkdir` or write any file until you have it.
 2. **Only after that explicit approval:** `mkdir -p .goal`. If `.goal/<slug>.json`, `.goal/<slug>.ledger.json`, `.goal/<slug>.claims.json` OR `.goal/<slug>.goal_cast.md` already exists, never overwrite silently (an existing ledger may hold a run in progress) — ask, naming the file you actually found: *"`<the file that exists>` already exists — overwrite it, or write `<slug>-2` alongside?"* Version with the first free numeric suffix; all the files always share the suffix.
-3. Write all the files from the same slot values in one step.
-4. Finish by printing the exact command for the user to run — you cannot set the goal yourself. Print it verbatim; the prose prefix names the stopping rule to the evaluator up front, and the `@`-reference must end the line with no trailing punctuation, so the path the running agent opens is exact:
-   `/goal work until all done_when conditions are met in @.goal/<slug>.json`
-   Then offer one line: *"Or say **launch** and I'll start it in tmux session `goal-<slug>` with Remote Control on (add a permission mode, e.g. **launch auto**, to skip prompts)."*
-5. **Launch, only when asked.** "launch", "write it and launch", or similar, in the user's own words, is the request; approval alone never is. If it came with the approval, write the files first. Then run `bash <this skill's directory>/scripts/launch-tmux.sh <slug> [permission-mode]` from the folder holding `.goal/`, and relay its output verbatim. On exit 0, the campaign is running in a fresh session, which replaces `/clear`; tell the user how to attach. Without a permission mode, the session uses the user's default mode from their settings; do not describe what it will or won't ask unless you checked that setting. On any other exit, the script prints why and the plain command to run instead; pass that on and do not retry or work around it. Never answer the folder-trust prompt for the user (exit 4).
+3. Write all the files from the same slot values in one step. Then arm the checker: run `bash <this skill's directory>/scripts/arm-goal.sh <slug>` from the folder holding `.goal/`. It writes `.goal/<slug>.settings.json` (a SessionStart hook that prints `done_when` and `bound` from disk at session start and after every compaction) and `.goal/<slug>.goal_line`, rewriting both each time it runs, and prints the start command. Writing these two derived files is part of this step, not a separate approval.
+4. Finish by printing the start command `arm-goal.sh` printed, verbatim — you cannot set the goal yourself. It has this shape, with the contract's real pin:
+   `claude --settings .goal/<slug>.settings.json "/goal work until all done_when conditions are met, as stated by the CONTRACT-HOOK printout with sha256 <pin> in this conversation. …"`
+   Tell the user to run it from a terminal in this folder: it starts a fresh session with the hook armed, which replaces `/clear`. The `/goal` line typed into a session started without `--settings` finds no printout and can never be judged met. Then offer one line: *"Or say **launch** and I'll start it in tmux session `goal-<slug>` with Remote Control on (add a permission mode, e.g. **launch auto**, to skip prompts)."*
+5. **Launch, only when asked.** "launch", "write it and launch", or similar, in the user's own words, is the request; approval alone never is. If it came with the approval, write the files first. Then run `bash <this skill's directory>/scripts/launch-tmux.sh <slug> [permission-mode]` from the folder holding `.goal/`, and relay its output verbatim. The launcher uses the armed line and passes `--settings` itself. On exit 0, the campaign is running in a fresh session, which replaces `/clear`; tell the user how to attach. Without a permission mode, the session uses the user's default mode from their settings; do not describe what it will or won't ask unless you checked that setting. On any other exit, the script prints why and the plain command to run instead; pass that on and do not retry or work around it. Never answer the folder-trust prompt for the user (exit 4).
 
 $ARGUMENTS

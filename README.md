@@ -16,24 +16,22 @@ From a rough goal, the skill writes four files into `.goal/` in your working dir
 - **`.goal/<slug>.goal_cast.md`** — how each iteration delegates: the budget, which model and effort each launch gets, and a guard that stops looping subagents. The default `basic` cast rates each task and picks from Opus medium/high/xhigh or Sonnet medium/high, while any launch that checks work stays fixed at Opus xhigh. For campaigns that need named roles, the skill proposes one of the casts in [`references/casts/`](references/casts/) (advisor-worker, implementer-runner, reviewer-fixer, actor-judge) and fills its numbers in for you.
 - **`.goal/<slug>.claims.json`** — the campaign's key claims (typically 5–15), maintained every iteration. Each claim carries a provenance of `verified` (evidence cites a checkable artifact you surfaced yourself — a SHA, a PR number, output you printed from your own run), `inherited` (the evidence you hold is a report rather than the artifact: an external source, or a subagent's account of its own work), or `inferred` (reasoning only) — lookups against the campaign record, not confidence scores. The reviewer derives their own queue from the tags — `inferred` and `inherited` claims first. The file exists to give the reviewer a provenance record to triage.
 
-Then it prints the exact command to start the loop:
+Then it arms the checker (see below) and prints the exact command to start the loop, from a terminal in that folder:
 
 ```
-/goal work until all done_when conditions are met in @.goal/<slug>.json
+claude --settings .goal/<slug>.settings.json "/goal work until all done_when conditions are met, as stated by the CONTRACT-HOOK printout with sha256 <pin> in this conversation. …"
 ```
 
 Or say **launch** (or "write it and launch", or "launch auto" to pick a permission mode) and the skill starts the campaign for you with [`scripts/launch-tmux.sh`](scripts/launch-tmux.sh): a fresh Claude Code session in tmux session `goal-<slug>`, with Remote Control on and `/goal` as its first message. Attach with `tmux attach -t goal-<slug>`, or open the Remote Control session of the same name. The script never answers Claude Code's folder-trust prompt; if the folder isn't trusted yet, it tells you to attach and decide, and the campaign starts once you trust it. Without tmux, it prints the plain command instead.
 
-## Arming the checker (opt-in)
+## Arming the checker
 
-`/goal` keeps the typed line as its condition and never opens the contract file, so its checker knows `done_when` only from what the running agent shows it. Two scripts hand it an honest copy:
+`/goal` keeps the typed line as its condition and never opens the contract file, so its checker, a small model that judges every turn, knows `done_when` only from what the running agent shows it. An agent that displays a doctored copy can talk it into stopping early. So after writing the contract, the skill runs [`scripts/arm-goal.sh`](scripts/arm-goal.sh), which writes two files:
 
-```bash
-bash ~/.claude/skills/make-goal/scripts/arm-goal.sh <slug>          # from the folder that holds .goal/
-bash ~/.claude/skills/make-goal/scripts/launch-tmux.sh <slug> auto
-```
+- **`.goal/<slug>.settings.json`** arms [`contract-hook.sh`](scripts/contract-hook.sh) as a SessionStart hook. The hook prints `done_when` and `bound` from disk into the conversation when the session starts, and again after every compaction, resume or `/clear`, so a copy the agent did not write is always there. If the contract no longer matches the hash it was armed with, the hook prints an alert instead, and the goal cannot be judged met until the contract is restored or re-armed.
+- **`.goal/<slug>.goal_line`** is the `/goal` line. It names that printout, pinned by the contract's sha256, as the copy to judge against.
 
-[`arm-goal.sh`](scripts/arm-goal.sh) writes the rule (`done_when` and `bound`) into the `/goal` line itself when it fits `/goal`'s 4,000-character limit. When it does not, it writes `.goal/<slug>.settings.json`, which arms [`contract-hook.sh`](scripts/contract-hook.sh) to print the rule from disk at session start and after each ledger change, and it pins the contract's sha256 in the line. The launcher uses the armed line, and passes `--settings` when that file exists; without arming it behaves as before. The skill does not call `arm-goal.sh` yet: run it yourself after the contract is written. The experiments behind it are on branch [`proof-assets/arming`](https://github.com/carbonscott/make-goal/tree/proof-assets/arming/proof/arming).
+The session has to start with `--settings`: the printed command and `launch-tmux.sh` both do. A `/goal` line typed into a session started without it finds no printout and is never judged met. To arm a contract by hand: `bash ~/.claude/skills/make-goal/scripts/arm-goal.sh <slug>` from the folder that holds `.goal/`. The experiments behind this design, and how to rerun them, are on branch [`proof-assets/arming`](https://github.com/carbonscott/make-goal/tree/proof-assets/arming/proof/arming).
 
 ## Install
 
