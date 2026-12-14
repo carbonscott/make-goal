@@ -180,6 +180,7 @@ Run, in the background, from the folder that holds `.goal/`:
 
 ```sh
 python3 <this skill's directory>/scripts/serve.py .goal/<slug>.page --until-sent
+# or: uv run <this skill's directory>/scripts/serve.py .goal/<slug>.page --until-sent
 ```
 
 It takes port 8765, or the next free port above it, and prints a banner:

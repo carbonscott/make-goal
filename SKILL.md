@@ -57,7 +57,7 @@ The delegation guard is on unless vetoed. Read `references/delegation-guard.md`,
 
 ## Interview flow
 
-Interview in rounds of pages (see Pages below). Each round is one page, and each card on it asks one question: choices to pick, a comment box, and your lean. Round 1 opens with "Did I hear you right?", then asks for the missing slots below, in this order. Later rounds go wide: scope, risk, taste, what the user would hate to see, as many dimensions as it takes to learn what they truly want. Keep a card only if its answer could change the contract. Build each round from the answers before it, and never ask again what an earlier round settled. End every round with your judgement on whether you know enough to draft; the user picks "draft now" or "another round". Do not rush to JSON.
+Interview in rounds, on pages or in the conversation as the user chose (see Pages below). Each round is one page, and each card on it asks one question: choices to pick, a comment box, and your lean. Round 1 opens with "Did I hear you right?", then asks for the missing slots below, in this order. Later rounds go wide: scope, risk, taste, what the user would hate to see, as many dimensions as it takes to learn what they truly want. Keep a card only if its answer could change the contract. Build each round from the answers before it, and never ask again what an earlier round settled. End every round with your judgement on whether you know enough to draft; the user picks "draft now" or "another round". Do not rush to JSON.
 
 The quoted questions below are the cards' questions. Turn each into choices drawn from the args and what you have read, with the comment box for anything else.
 
@@ -86,12 +86,13 @@ Never asked in the interview; they are controls on the draft page. Derive the sl
 
 Read `references/pages.md` before the first page: it has the answer protocol, the serving steps and the judge-program notes. In short:
 
+- **Ask first,** in one line in the conversation: pages, or right here in the conversation? Either is fine, and the answer holds for the draft review too. The conversation has no pictures or controls, so work harder there for good answers: keep each card's shape (one question, numbered choices with your lean, room for the user's own words), ask one to three at a time, restate what you heard before building on it, and show what you mean with a short example, a small table or a sketch in text.
 - **Where:** `.goal/<slug>.page/index.html` is the current round. Each sent round moves into `round-<n>/` beside it, and the next page folds the earlier answers at its top.
 - **A page is a free canvas.** Design it for its own questions. Every page keeps: one question per card, choices plus a comment box, your lean beside the choices, focus mode, Copy as text, and a layout that works on a phone. Use a picture, screenshot, mockup or video wherever it shows your idea better than words.
-- **Serve it** with `python3 <this skill's directory>/scripts/serve.py .goal/<slug>.page --until-sent`, run in the background. It takes port 8765 or the next free one. Port forwarding is the default; the banner also prints any public link the host offers, and `references/pages.md` says when to add a tunnel.
+- **Serve it** with `python3 <this skill's directory>/scripts/serve.py .goal/<slug>.page --until-sent` (`uv run` works in place of `python3`), run in the background. It takes port 8765 or the next free one. Port forwarding is the default; the banner also prints any public link the host offers, and `references/pages.md` says when to add a tunnel.
 - **Tell the user**, in a few lines: the port, every link, the ssh line, and one line listing the round's questions. Nothing else from the page goes in the conversation.
 - **The round ends** when the server exits (the user pressed Send) or when the user says so in the conversation. Read `answers.json`, its `readable` field first. An unanswered card is not an answer.
-- If no page can be served, or the user would rather answer in the conversation, ask the same cards there, in the same order, a few at a time.
+- If no page can be served, ask in the conversation instead, the same way.
 
 ## Contract schema — `.goal/<slug>.json`
 
@@ -254,7 +255,7 @@ Edge cases: no git repo is fine — `mkdir -p .goal` in the cwd, no repo check a
 
 If the user vetoed the claims file, skip it in steps 1–3, and drop its `cat` from the contract's `bound`.
 
-1. Serve the draft page as the last round (see Pages). It holds, most needed first:
+1. Serve the draft page as the last round (see Pages), or, if the user chose the conversation, show the same parts there in the same order. It holds, most needed first:
    - each done_when item and each guardrail, written for a person to read (must be true / shown by / checked for), with the contract's own wording folded beneath, and marks for keep, change or drop, with a comment;
    - the Delegation block as controls, set to the defaults or the selected cast's: cast (with the proposed cast's one-line reason), iteration floor and ceiling, subagents per iteration, model menu, checker strength, guard on or off, claims file on or off. What the user sets is exactly what gets written, and a change re-fills the cast and every number it shares with the contract and ledger;
    - the slug, the dry-run verdicts, any judge program make-goal would write, and, folded, the contract JSON, the bootstrapped ledger and claims file, and the full cast file;
