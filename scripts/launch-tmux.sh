@@ -12,9 +12,15 @@ slug=${1:-}; mode=${2:-}
 [ -n "$slug" ] || { echo "usage: launch-tmux.sh <slug> [permission-mode]" >&2; exit 1; }
 contract=".goal/$slug.json"
 goal="/goal work until all done_when conditions are met in @$contract"
-fallback() { echo "Start it yourself instead: run claude in $PWD and enter"; echo "  $goal"; }
-
 [ -f "$contract" ] || { echo "no $contract in $PWD" >&2; exit 1; }
+# Armed contract (arm-goal.sh has run): use its /goal line, and start Claude with its settings
+# file so the SessionStart hook prints the rule. Unarmed contracts keep the plain line.
+settings=".goal/$slug.settings.json"; [ -f "$settings" ] || settings=""
+if [ -f ".goal/$slug.goal_line" ]; then
+  [ -n "$settings" ] || { echo "$settings is missing: re-run arm-goal.sh $slug" >&2; exit 1; }
+  goal="/goal $(cat ".goal/$slug.goal_line")"
+fi
+fallback() { echo "Start it yourself instead: run claude${settings:+ --settings $settings} in $PWD and enter"; echo "  $goal"; }
 for bin in tmux claude; do
   command -v "$bin" >/dev/null || { echo "$bin not found on PATH."; fallback; exit 2; }
 done
@@ -28,6 +34,7 @@ fi
 
 args=(claude --name "$S" --remote-control "$S")
 [ -n "$mode" ] && args+=(--permission-mode "$mode")
+[ -n "$settings" ] && args+=(--settings "$settings")
 args+=(-- "$goal")
 cmd="$(printf '%q ' "${args[@]}"); echo '[claude exited; shell kept open]'; exec bash"
 TMUX= LANG=${LANG:-C.UTF-8} "${T[@]}" new-session -d -s "$S" -x 160 -y 45 -c "$PWD" "$cmd" || exit 2
