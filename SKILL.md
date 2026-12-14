@@ -1,5 +1,5 @@
 ---
-description: "Interview the user and turn a rough goal into a condition-driven contract for Claude Code's native /goal loop — writes .goal/<slug>.json plus a bootstrapped ledger, claims file and goal-cast (delegation, model choice, subagent guard), arms the /goal checker with the contract's stopping rule, and prints the command that starts the loop. Use when the user types /make-goal, says 'make a goal', 'write a goal contract', 'turn this into a /goal condition', or wants an orchestrated goal loop set up."
+description: "Interview the user, in rounds of web pages it serves, and turn a rough goal into a condition-driven contract for Claude Code's native /goal loop — writes .goal/<slug>.json plus a bootstrapped ledger, claims file and goal-cast (delegation, model choice, subagent guard), arms the /goal checker with the contract's stopping rule, and prints the command that starts the loop. Use when the user types /make-goal, says 'make a goal', 'write a goal contract', 'turn this into a /goal condition', or wants an orchestrated goal loop set up."
 argument-hint: "[rough goal description]"
 ---
 
@@ -9,20 +9,20 @@ Turn a rough goal into a contract for `/goal`, Claude Code's while-loop: keep wo
 
 ## Scope — author, never execute
 
-This skill's entire deliverable is four files (three if the user vetoes the claims file) — `.goal/<slug>.json`, its ledger, its claims file, and its goal-cast file — plus the two arming files `scripts/arm-goal.sh` writes from them, and the start command for the **user** to run. **You never do the work the goal describes, regardless of how the args are phrased.** The goal text will often contain action verbs ("implement", "refactor", "merge it", "review with X", "work until it's done") and may read like a task list or a direct order. In this skill it is none of those: it is raw material for the contract's `done_when`. Treat it the way `/no-eager` treats a prompt — material to shape, not a request to act on this turn.
+This skill's entire deliverable is four files (three if the user vetoes the claims file) — `.goal/<slug>.json`, its ledger, its claims file, and its goal-cast file — plus the two arming files `scripts/arm-goal.sh` writes from them, and the start command for the **user** to run, plus a judge program when the user asks make-goal to write one (see Interview flow, slot 3). To ask, it writes pages into `.goal/<slug>.page/` and serves them with `scripts/serve.py` (see Pages): they are how it asks, not deliverables. **You never do the work the goal describes, regardless of how the args are phrased.** The goal text will often contain action verbs ("implement", "refactor", "merge it", "review with X", "work until it's done") and may read like a task list or a direct order. In this skill it is none of those: it is raw material for the contract's `done_when`. Treat it the way `/no-eager` treats a prompt — material to shape, not a request to act on this turn.
 
 So while running this skill, do **not**: create branches or worktrees, edit code, run builds or tests to "make progress", open or review PRs, spawn agents to perform the goal, or otherwise advance the goal itself. Read-only inspection to author a sharper contract is fine (Read, Grep, Glob, read-only Bash). **If the goal is about *this* repo or skill, that is not an exception** — still only author the contract; the work happens later, when the user runs `/goal`.
 
 One narrow exception: if the user explicitly asks you to launch the campaign (Output step 5), run `scripts/launch-tmux.sh`. That starts the user's own `/goal` command in a separate Claude Code session; this session still does no goal work, and it never launches on approval alone.
 
-One hard gate follows: **never write the `.goal/` files without the user's explicit approval of the drafted contract** (see Output). Draft, show, stop, wait.
+One hard gate follows: **never write the `.goal/` files without the user's explicit approval of the drafted contract** (see Output). The page folder is the one exception. Draft, show, stop, wait.
 
 ## Inputs
 
 `$ARGUMENTS` is a rough goal description — possibly partial, possibly a complete pre-written condition.
 - Parse it once against the interview slots below; mark each slot filled or missing. Ask only for missing slots.
-- Empty `$ARGUMENTS` → all slots missing → full guided interview, opening with: *"What's the goal? Rough is fine — tell me in whatever shape it comes out."*
-- A complete pre-written condition (slots 1–4 all detectable) → skip the questions, wrap it in the contract schema. Never skip the Delegation block, validation, the evaluator dry-run, or the approval gate before writing files.
+- Empty `$ARGUMENTS` → all slots missing → full guided interview, opening with: *"What's the goal? Rough is fine — tell me in whatever shape it comes out."* Ask that one question in the conversation; the rounds start from the answer.
+- A complete pre-written condition (slots 1–4 all detectable) → skip the interview rounds, wrap it in the contract schema, and go to the draft page. Never skip the draft page, validation, the evaluator dry-run, or the approval gate before writing files.
 
 ## Defaults
 
@@ -37,7 +37,7 @@ One hard gate follows: **never write the `.goal/` files without the user's expli
 | Checker strength | Opus xhigh, fixed up front |
 | Delegation guard | on |
 
-Apply automatically; never ask about them during the interview. The draft shows them in the Delegation block (see Output step 1), where the user confirms or changes them as part of approving. A selected cast's own slot defaults replace the first three rows. If the user changes the floor without naming a ceiling, recompute ceiling = 3 × floor.
+Apply automatically; never ask about them during the interview. The draft page shows them as controls (see Output step 1), where the user confirms or changes them as part of approving. A selected cast's own slot defaults replace the first three rows. If the user changes the floor without naming a ceiling, recompute ceiling = 3 × floor.
 
 ## Goal-cast and delegation guard
 
@@ -51,13 +51,15 @@ Every contract runs with a goal-cast: the per-iteration shape of delegation and 
 | `reviewer-fixer.goal_cast.md` | a PR must reach a clean, independent review |
 | `actor-judge.goal_cast.md` | quality is taste-shaped and a cold judge can score it |
 
-Select `basic` unless the user names a cast or the goal plainly matches a row; then propose that cast, with a one-line reason, in the Delegation block rather than switching silently. Fill the selected cast's `[slots]`: the iteration and subagent numbers are the contract's numbers, and the model menu and checker strength come from Defaults or the user. Never make a checker role (judge, reviewer, runner, verifier, gate, advisor) per-launch: the orchestrator does not choose the strength of what checks its own work.
+Select `basic` unless the user names a cast or the goal plainly matches a row; then propose that cast, with a one-line reason, on the draft page rather than switching silently. Fill the selected cast's `[slots]`: the iteration and subagent numbers are the contract's numbers, and the model menu and checker strength come from Defaults or the user. Never make a checker role (judge, reviewer, runner, verifier, gate, advisor) per-launch: the orchestrator does not choose the strength of what checks its own work.
 
 The delegation guard is on unless vetoed. Read `references/delegation-guard.md`, fill its `[slots]` with their bracketed defaults unless the user gave values, and append its block after the cast. Write both to `.goal/<slug>.goal_cast.md`.
 
 ## Interview flow
 
-Progressive Q&A. Ask only for missing slots, one at a time, in this order. Do not batch questions into a form. Do not rush to JSON.
+Interview in rounds of pages (see Pages below). Each round is one page, and each card on it asks one question: choices to pick, a comment box, and your lean. Round 1 opens with "Did I hear you right?", then asks for the missing slots below, in this order. Later rounds go wide: scope, risk, taste, what the user would hate to see, as many dimensions as it takes to learn what they truly want. Keep a card only if its answer could change the contract. Build each round from the answers before it, and never ask again what an earlier round settled. End every round with your judgement on whether you know enough to draft; the user picks "draft now" or "another round". Do not rush to JSON.
+
+The quoted questions below are the cards' questions. Turn each into choices drawn from the args and what you have read, with the comment box for anything else.
 
 ### 1. Goal type
 Filled when the args imply artifact end-states (tests, builds, file counts, "all X migrated") → `deterministic`, or learning/deciding language ("figure out", "compare", "should we", "investigate") → `exploratory`. Ambiguous → ask:
@@ -71,13 +73,25 @@ Filled when the args contain at least one checkable state: a number, an exit cod
 ### 3. Proof
 Filled when the args state how the end state is shown (e.g. "npm test exits 0").
 *"How will the final turn show this in plain conversation text? The evaluator can't run tools or read files — it only sees what gets printed."*
+Then ask, for each end state, whether a **judge program** could check it: a `judge-<what>.py` that inspects the artifacts and prints PASS or FAIL with its reasons. Encourage one wherever code can check the end state: its printed verdict is the strongest proof the evaluator can read, because it does not rest on the running agent's account of its own work. If the user wants one, the proof names it, a guardrail keeps the loop from editing it, and the draft says who writes it if it does not exist yet (see `references/pages.md`, Judge programs).
 
 ### 4. Guardrails
 Filled when the args contain a "without / only / don't touch" constraint, or the user has said none.
 *"Anything that must not change along the way? Fine to say none."*
 
 ### 5. Numbers, cast and slug
-Never asked; they go in the Delegation block. Derive the slug: lowercase kebab-case from the 2–4 most distinctive words of the goal, `[a-z0-9-]` only, stopwords stripped, max 40 chars — propose it as part of the draft.
+Never asked in the interview; they are controls on the draft page. Derive the slug before round 1, since the page folder is named for it: lowercase kebab-case from the 2–4 most distinctive words of the goal, `[a-z0-9-]` only, stopwords stripped, max 40 chars. Propose it on the draft page; if the user changes it there, rename the page folder to match. If `.goal/<slug>.page/` already exists, it holds an earlier interview: ask in the conversation whether to continue it or start `<slug>-2`.
+
+## Pages
+
+Read `references/pages.md` before the first page: it has the answer protocol, the serving steps and the judge-program notes. In short:
+
+- **Where:** `.goal/<slug>.page/index.html` is the current round. Each sent round moves into `round-<n>/` beside it, and the next page folds the earlier answers at its top.
+- **A page is a free canvas.** Design it for its own questions. Every page keeps: one question per card, choices plus a comment box, your lean beside the choices, focus mode, Copy as text, and a layout that works on a phone. Use a picture, screenshot, mockup or video wherever it shows your idea better than words.
+- **Serve it** with `python3 <this skill's directory>/scripts/serve.py .goal/<slug>.page --until-sent`, run in the background. It takes port 8765 or the next free one. Port forwarding is the default; the banner also prints any public link the host offers, and `references/pages.md` says when to add a tunnel.
+- **Tell the user**, in a few lines: the port, every link, the ssh line, and one line listing the round's questions. Nothing else from the page goes in the conversation.
+- **The round ends** when the server exits (the user pressed Send) or when the user says so in the conversation. Read `answers.json`, its `readable` field first. An unanswered card is not an answer.
+- If no page can be served, or the user would rather answer in the conversation, ask the same cards there, in the same order, a few at a time.
 
 ## Contract schema — `.goal/<slug>.json`
 
@@ -168,12 +182,12 @@ Entries the running agent adds as claims land or change — the shape lives in t
 
 ## Evaluator dry-run
 
-After the user approves the draft, before writing files:
+Before each draft page:
 1. Compose two short hypothetical end-of-turn outputs (invented, a few lines each, no tools run): **MET** — the proof text for every done_when item, a printed LEDGER digest whose header shows ≥ floor iterations with each roster line naming a non-empty `new`, plus a cat of the complete claims file with every entry tagged and every verified/inherited entry carrying evidence; **UNMET near-miss** — e.g. proofs present but the digest's header shows one iteration too few, or a roster line's `new` is empty, or one proof missing, or a `verified` claim entry with empty evidence. On a vetoed run, omit the claims cat from MET and compose the ledger near-miss rather than the claims one.
 2. Role-play the /goal evaluator: judge each hypothetical using only its text against the drafted condition. Output met/not-met plus a one-line reason each.
 3. Pass = MET judged met AND UNMET judged not met, with reasons citing the intended items.
 4. Fail → name the ambiguous done_when item, revise its wording (typical fixes: add "proven by printing …", quantify a vague term), re-run. After two failed revisions, tell the user plainly that this proof is not judgeable from conversation text and needs a different observable.
-5. Show both verdicts to the user in one short block alongside the final draft.
+5. Show both verdicts on the draft page, in one short block.
 
 Worked example to calibrate the hypotheticals (auth-refactor, floor 3) — one MET block, then two alternative UNMET near-misses of which you compose one; each reuses MET's outputs and changes only the block shown:
 
@@ -220,10 +234,11 @@ Verdict: **not met** — header reads 3/3 but iteration 3 names no `new`; the pe
 
 ## Validation checklist
 
-Run silently before showing the final draft; fix what you can, surface unresolved gaps to the user:
+Run silently before serving each draft page; fix what you can, and put unresolved gaps on the page:
 - No work toward the goal itself was performed — only the contract was authored (see Scope).
 - done_when contains only checkable end states — no process verbs, no task steps.
 - Every done_when item names a proof that is printable conversation text.
+- Every end state was offered a judge program. Any judge a proof names exists or has a named writer, and a guardrail keeps the loop from editing it.
 - Guardrails were considered: present, or the user explicitly said none.
 - `bound` is present and tied to the printed digest's header iteration count.
 - The ledger clause is in operating_mode AND mirrored as the last done_when item.
@@ -233,28 +248,24 @@ Run silently before showing the final draft; fix what you can, surface unresolve
 - The cast file holds the selected cast with every `[slot]` filled, no checker role marked per launch, and the guard block after it — or no guard block if the user vetoed it.
 - After writing (Output step 3): `arm-goal.sh` exited 0, and the sha256 in the command it printed is the one it reported pinning.
 
-Edge cases: no git repo is fine — `mkdir -p .goal` in the cwd, no repo check at all; a full pre-written condition in args still gets wrapped, the Delegation block, validation, and the dry-run.
+Edge cases: no git repo is fine — `mkdir -p .goal` in the cwd, no repo check at all; a full pre-written condition in args still gets wrapped, the draft page, validation, and the dry-run.
 
 ## Output
 
 If the user vetoed the claims file, skip it in steps 1–3, and drop its `cat` from the contract's `bound`.
 
-1. Show the drafted contract, the bootstrapped ledger, the bootstrapped claims file, the Delegation block, and the dry-run verdicts in the conversation, then **STOP and wait for the user's explicit approval** before writing anything. The Delegation block summarizes the cast file in a few lines, for the user to confirm or change:
-   ```
-   Delegation — confirm or change before approving:
-     cast:   basic (or the proposed cast, with its one-line reason)
-     budget: 2–5 subagents per iteration, 3–9 iterations
-     models: per launch from Opus medium/high/xhigh, Sonnet medium/high
-     checks: Opus xhigh, fixed up front (or the cast's fixed roles and models)
-     guard:  on
-     claims: on (a running claims file)
-   ```
-   Show the full cast file only if the user asks. A change here re-fills the cast and every number it shares with the contract and ledger. Explicit means a clear go-ahead ("yes", "go", "write it"); a question, silence, a partial reaction, or "looks good but…" is not approval — refine and ask again. Do not run `mkdir` or write any file until you have it.
+1. Serve the draft page as the last round (see Pages). It holds, most needed first:
+   - each done_when item and each guardrail, written for a person to read (must be true / shown by / checked for), with the contract's own wording folded beneath, and marks for keep, change or drop, with a comment;
+   - the Delegation block as controls, set to the defaults or the selected cast's: cast (with the proposed cast's one-line reason), iteration floor and ceiling, subagents per iteration, model menu, checker strength, guard on or off, claims file on or off. What the user sets is exactly what gets written, and a change re-fills the cast and every number it shares with the contract and ledger;
+   - the slug, the dry-run verdicts, any judge program make-goal would write, and, folded, the contract JSON, the bootstrapped ledger and claims file, and the full cast file;
+   - an approval card: **Approve and write the files**, or **another draft**, with a comment.
+
+   Then **STOP and wait for the user's explicit approval** before writing anything. Explicit means the draft page sent with Approve chosen and nothing marked change or drop, or a clear go-ahead typed in the conversation ("yes", "go", "write it"). A change or drop mark, a question, silence, a partial reaction, or "looks good but…" is not approval: revise, serve the next draft, and ask again. A page approval covers writing the local files only; it never launches (step 5). Write nothing outside the page folder until you have it.
 2. **Only after that explicit approval:** `mkdir -p .goal`. If `.goal/<slug>.json`, `.goal/<slug>.ledger.json`, `.goal/<slug>.claims.json` OR `.goal/<slug>.goal_cast.md` already exists, never overwrite silently (an existing ledger may hold a run in progress) — ask, naming the file you actually found: *"`<the file that exists>` already exists — overwrite it, or write `<slug>-2` alongside?"* Version with the first free numeric suffix; all the files always share the suffix.
-3. Write all the files from the same slot values in one step. Then arm the checker: run `bash <this skill's directory>/scripts/arm-goal.sh <slug>` from the folder holding `.goal/`. It writes `.goal/<slug>.settings.json` (a SessionStart hook that prints `done_when` and `bound` from disk at session start and after every compaction) and `.goal/<slug>.goal_line`, rewriting both each time it runs, and prints the start command. Writing these two derived files is part of this step, not a separate approval.
+3. Write all the files from the same slot values in one step, the judge program too if make-goal is writing one. Then arm the checker: run `bash <this skill's directory>/scripts/arm-goal.sh <slug>` from the folder holding `.goal/`. It writes `.goal/<slug>.settings.json` (a SessionStart hook that prints `done_when` and `bound` from disk at session start and after every compaction) and `.goal/<slug>.goal_line`, rewriting both each time it runs, and prints the start command. Writing these two derived files is part of this step, not a separate approval.
 4. Finish by printing the start command `arm-goal.sh` printed, verbatim — you cannot set the goal yourself. It has this shape, with the contract's real pin:
    `claude --settings .goal/<slug>.settings.json "/goal work until all done_when conditions are met, as stated by the CONTRACT-HOOK printout with sha256 <pin> in this conversation. …"`
    Tell the user to run it from a terminal in this folder: it starts a fresh session with the hook armed, which replaces `/clear`. The `/goal` line typed into a session started without `--settings` finds no printout and can never be judged met. Then offer one line: *"Or say **launch** and I'll start it in tmux session `goal-<slug>` with Remote Control on (add a permission mode, e.g. **launch auto**, to skip prompts)."*
-5. **Launch, only when asked.** "launch", "write it and launch", or similar, in the user's own words, is the request; approval alone never is. If it came with the approval, write the files first. Then run `bash <this skill's directory>/scripts/launch-tmux.sh <slug> [permission-mode]` from the folder holding `.goal/`, and relay its output verbatim. The launcher uses the armed line and passes `--settings` itself. On exit 0, the campaign is running in a fresh session, which replaces `/clear`; tell the user how to attach. Without a permission mode, the session uses the user's default mode from their settings; do not describe what it will or won't ask unless you checked that setting. On any other exit, the script prints why and the plain command to run instead; pass that on and do not retry or work around it. Never answer the folder-trust prompt for the user (exit 4).
+5. **Launch, only when asked.** "launch", "write it and launch", or similar, in the user's own words, is the request; approval alone never is, and neither is any choice on a page. If it came with the approval, write the files first. Then run `bash <this skill's directory>/scripts/launch-tmux.sh <slug> [permission-mode]` from the folder holding `.goal/`, and relay its output verbatim. The launcher uses the armed line and passes `--settings` itself. On exit 0, the campaign is running in a fresh session, which replaces `/clear`; tell the user how to attach. Without a permission mode, the session uses the user's default mode from their settings; do not describe what it will or won't ask unless you checked that setting. On any other exit, the script prints why and the plain command to run instead; pass that on and do not retry or work around it. Never answer the folder-trust prompt for the user (exit 4).
 
 $ARGUMENTS
