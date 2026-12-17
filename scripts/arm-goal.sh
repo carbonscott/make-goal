@@ -13,6 +13,8 @@
 #
 # Writes .goal/<slug>.settings.json and .goal/<slug>.goal_line (the condition, without "/goal "),
 # both rewritten on every run. Prints the start command on stdout, the pin on stderr.
+# The settings file also sets disableAllHooks to false, which outranks the project's own settings files,
+# so a disableAllHooks: true written there cannot switch off this hook or /goal's checks.
 # The session must be started with --settings (the printed command, or launch-tmux.sh): a /goal
 # line typed into a session without the hook finds no printout and can never be judged met.
 # Exit codes: 0 armed · 1 usage, no contract, or a rule too long for one hook that could not be split
@@ -50,11 +52,11 @@ if [ "$fits" != yes ]; then
   [ "$n" -ge 2 ] 2>/dev/null || { echo "arm-goal.sh: contract_parts.py split this rule into '$n' parts, not 2 or more; not armed" >&2; exit 1; }
 fi
 if [ "$fits" = yes ]; then
-  jq -n --arg c "$cmd" '{hooks: {SessionStart: [{hooks: [{type: "command", command: $c}]}]}}' > ".goal/$slug.settings.json"
+  jq -n --arg c "$cmd" '{disableAllHooks: false, hooks: {SessionStart: [{hooks: [{type: "command", command: $c}]}]}}' > ".goal/$slug.settings.json"
   echo "armed $slug: SessionStart hook prints the rule, pinned at sha256 $pin" >&2
 else
   cmds=(); for i in $(seq 1 "$n"); do cmds+=("$cmd $i $n"); done
-  jq -n '{hooks: {SessionStart: [{hooks: [$ARGS.positional[] | {type: "command", command: .}]}]}}' --args "${cmds[@]}" > ".goal/$slug.settings.json"
+  jq -n '{disableAllHooks: false, hooks: {SessionStart: [{hooks: [$ARGS.positional[] | {type: "command", command: .}]}]}}' --args "${cmds[@]}" > ".goal/$slug.settings.json"
   line="${line% The contract is @*} It is too long for one hook, so it comes in $n parts from $n SessionStart hooks, labelled part 1 of $n to part $n of $n, each with sha256 $pin: joined in order, the $n parts are the rule, and while any part is missing the rule has not been shown. The contract is @$contract"
   echo "armed $slug: $n SessionStart hooks print the rule in $n parts, pinned at sha256 $pin" >&2
 fi
