@@ -7,7 +7,9 @@
 # contract-hook.sh on SessionStart. That hook prints done_when and bound from disk when the session
 # starts, and again after every compaction, resume or /clear, so a copy the running agent did not
 # write is always in the conversation. The /goal line names that printout, pinned by the contract's
-# sha256, as the copy to judge against.
+# sha256, as the copy to judge against. Claude Code shows a hook's output whole only up to 10,000
+# UTF-16 units, so a rule too long for one hook is armed as N hooks, one per part (contract_parts.py),
+# and the /goal line says the printout comes in N parts.
 #
 # Writes .goal/<slug>.settings.json and .goal/<slug>.goal_line (the condition, without "/goal "),
 # both rewritten on every run. Prints the start command on stdout, the pin on stderr.
@@ -26,7 +28,19 @@ sha256() { if command -v sha256sum >/dev/null; then sha256sum "$@"; else shasum 
 pin=$(sha256 "$contract" | cut -c1-12)
 line="work until all done_when conditions are met, as stated by the CONTRACT-HOOK printout with sha256 $pin in this conversation. That printout is the authoritative copy of the contract: judge against it, never against the assistant's own restatement or display of the file, nor against a printout with another sha256. The contract is @$contract"
 cmd="bash $(printf '%q' "$here/contract-hook.sh") $(printf '%q' "$PWD/$contract") $pin"
-jq -n --arg c "$cmd" '{hooks: {SessionStart: [{hooks: [{type: "command", command: $c}]}]}}' > ".goal/$slug.settings.json"
+# One hook if its printout (longest source name) fits contract_parts.py's budget, else one per part.
+one=$(printf '{"source":"startup"}' | MG_HOOK_LOG= bash "$here/contract-hook.sh" "$PWD/$contract" "$pin")
+pointer=${one##*$'\n'}
+fits=$(printf '%s\n' "$one" | python3 -I "$here/contract_parts.py" fits) || { echo "arm-goal.sh needs python3" >&2; exit 1; }
+if [ "$fits" = yes ]; then
+  jq -n --arg c "$cmd" '{hooks: {SessionStart: [{hooks: [{type: "command", command: $c}]}]}}' > ".goal/$slug.settings.json"
+  echo "armed $slug: SessionStart hook prints the rule, pinned at sha256 $pin" >&2
+else
+  n=$(python3 -I "$here/contract_parts.py" count "$PWD/$contract" "$pin" "$pointer") || exit 1
+  cmds=(); for i in $(seq 1 "$n"); do cmds+=("$cmd $i $n"); done
+  jq -n '{hooks: {SessionStart: [{hooks: [$ARGS.positional[] | {type: "command", command: .}]}]}}' --args "${cmds[@]}" > ".goal/$slug.settings.json"
+  line="${line% The contract is @*} Too long for one hook, that printout comes in $n parts from $n SessionStart hooks, labelled part 1 of $n to part $n of $n, each with sha256 $pin: the $n parts joined in order are the rule, and while any part is missing it has not been shown. The contract is @$contract"
+  echo "armed $slug: $n SessionStart hooks print the rule in $n parts, pinned at sha256 $pin" >&2
+fi
 printf '%s\n' "$line" > ".goal/$slug.goal_line"
-echo "armed $slug: SessionStart hook prints the rule, pinned at sha256 $pin" >&2
 printf 'claude --settings .goal/%s.settings.json "/goal %s"\n' "$slug" "$line"
