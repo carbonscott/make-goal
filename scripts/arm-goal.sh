@@ -25,14 +25,16 @@
 # see judge_gate.py), else runs the command itself in this folder (within MG_GATE_TIMEOUT_S, default 120, read
 # here) and blocks once to show /goal its output; it blocks with "Run exactly: <cmd>" while a judge fails or
 # the gate hits an error, and lets the stop through at its stop limit (limits.max_turns in
-# .goal/<slug>.ledger.json, else 9). The hook names the base interpreter (not a venv's python) by absolute
-# path with -I and pins the sha256 of judge_gate.py and of every file a gated command names (a changed pinned
-# file blocks every stop until it is restored or the goal is re-armed); it logs each call to
-# .goal/<slug>.gate.jsonl (never touched here). The /goal line gets one passage saying a JUDGE-GATE printout
-# counts as the judge's output. A contract with no gated command is armed exactly as before. stderr names
-# each gated command, each pinned file, and each judge command left to /goal; it warns when this folder has
-# no git commit yet (a judge cannot print its STATE line until it has), and when the judge commands could
-# not be read (jq without regex support and no python3 or uv): that contract is then armed as before.
+# .goal/<slug>.ledger.json, else 9). The hook names the base interpreter (not a venv's python; python3's, else
+# uv's system one) by absolute path with -I and pins the sha256 of judge_gate.py and of every file a gated
+# command names (a changed pinned file blocks every stop until it is restored or the goal is re-armed); it logs
+# each call to .goal/<slug>.gate.jsonl (never touched here). The /goal line gets one passage saying a
+# JUDGE-GATE printout counts as the judge's output. A contract with no gated command is armed exactly as
+# before. stderr names each gated command, each pinned file, and each judge command left to /goal. It warns
+# when a gated command names no file that exists (nothing is pinned for it), when this folder has no git
+# commit yet (a judge cannot print its STATE line until it has), and when the judge commands could not be
+# read (jq without regex support, and no python3 or uv, or judge_gate.py failed): that contract is then
+# armed as before, without the gate.
 # Exit codes: 0 armed · 1 usage, no contract, or a rule too long for one hook that could not be split
 #             (neither python3 nor uv, or contract_parts.py failed), or a gated contract that could not
 #             be gated (neither python3 nor uv, MG_GATE_TIMEOUT_S not a positive whole number, or
@@ -52,14 +54,17 @@ parts_py() {
   else echo "arm-goal.sh: this rule is too long for one hook, and splitting it needs python3 or uv" >&2; return 1; fi
 }
 
-# The gate's interpreter, resolved at most once to an absolute path: the base interpreter (a venv's own
-# python, or a shim, is not pinned), else uv's. py stays empty when there is neither.
+# The gate's interpreter, resolved at most once to an absolute path: the base interpreter of python3, else of
+# uv's system Python (a venv's own python, or a shim, is never pinned, so rebuilding a venv cannot break the
+# hook). py stays empty when there is neither.
 py=""; py_tried=""
+base_py() { "$1" -c 'import sys;print(getattr(sys,"_base_executable",sys.executable))' 2>/dev/null; }
 find_py() {
   [ -n "$py_tried" ] && return 0; py_tried=1
-  command -v python3 >/dev/null &&
-    py=$("$(command -v python3)" -c 'import sys;print(getattr(sys,"_base_executable",sys.executable))' 2>/dev/null)
-  case $py in /*) ;; *) py=""; command -v uv >/dev/null && py=$(uv python find 2>/dev/null) ;; esac
+  command -v python3 >/dev/null && py=$(base_py "$(command -v python3)")
+  case $py in /*) ;; *) py=""
+    if command -v uv >/dev/null; then u=$(uv python find --system 2>/dev/null) && [ -n "$u" ] && py=$(base_py "$u"); fi ;;
+  esac
   case $py in /*) ;; *) py="" ;; esac
 }
 # Judge commands, from the proof phrase in done_when's string items (the judges' own regex), each once, in
@@ -71,8 +76,12 @@ if jq -e '.done_when | type == "array" and any(.[]; type == "string" and contain
   judges=$(jq -c --arg re "$judge_re" '[.done_when[] | strings | scan($re)[]]' "$contract" 2>/dev/null) || judges=""
   if [ -z "$judges" ]; then
     find_py
-    [ -n "$py" ] && judges=$("$py" -I "$here/judge_gate.py" judges "$PWD/$contract") || judges=""
-    [ -n "$judges" ] || { judges='[]'; echo "arm-goal.sh: warning: could not read the judge commands in $contract (jq has no regex support, and there is no python3 or uv); the judge gate is not armed" >&2; }
+    why="jq has no regex support, and there is no python3 or uv to read them"
+    if [ -n "$py" ]; then
+      judges=$("$py" -I "$here/judge_gate.py" judges "$PWD/$contract" 2>/dev/null) || judges=""
+      [ -n "$judges" ] || why="jq has no regex support, and judge_gate.py judges failed: $("$py" -I "$here/judge_gate.py" judges "$PWD/$contract" 2>&1 >/dev/null | tail -n 1)"
+    fi
+    [ -n "$judges" ] || { judges='[]'; echo "arm-goal.sh: warning: could not read the judge commands in $contract ($why); the judge gate is not armed" >&2; }
   fi
 fi
 judges=$(jq -c 'reduce .[] as $c ([]; if any(.[]; . == $c) then . else . + [$c] end)' <<<"$judges")
@@ -133,6 +142,7 @@ if [ -n "$stop" ]; then
   echo "armed $slug: Stop hook gates $(jq length <<<"$gated") judge command(s), stop limit $limit, each run by the gate limited to ${timeout}s:" >&2
   jq -r '.[] | "  gated: \(.)"' <<<"$gated" >&2
   jq -r '.pins[] | "  pinned: \(.path) (sha256 \(.sha256[:12])): a change blocks every stop until it is restored or the goal is re-armed"' <<<"$hook" >&2
+  jq -r '.unpinned[] | "arm-goal.sh: warning: gated command \(.) names no file that exists now, so nothing is pinned for it; write the judge before arming, then re-arm"' <<<"$hook" >&2
   [ -z "${no_state:-}" ] || echo "$no_state" >&2
 fi
 jq -r '.[] | select(contains("<") or contains(">")) | "arm-goal.sh: judge command left to /goal (it holds a placeholder): \(.)"' <<<"$judges" >&2
