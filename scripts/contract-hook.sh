@@ -14,7 +14,7 @@
 # A rule too long for one hook's output (Claude Code shows 10,000 UTF-16 units whole) is armed as
 # N hooks, each called with <i> <N>, printing part i via contract_parts.py, which re-checks the pin
 # on the bytes it parses. Parts run in parallel, so each part that does not print its slice (edited
-# contract, a rule that now splits into another N, contract_parts.py failed or python3 missing)
+# contract, a rule that now splits into another N, contract_parts.py failed, or neither python3 nor uv)
 # prints a not-met notice instead. Each event prints exactly one "Running agent:" line (part N's in
 # every outcome, or the single hook's) pointing the agent back to its contract and cast.
 # MG_HOOK_LOG=<file> appends one line per call, for tests.
@@ -26,6 +26,13 @@ src=$(jq -r '.source // "startup"' <<<"$in" 2>/dev/null) || src=startup
 sha256() { if command -v sha256sum >/dev/null; then sha256sum "$@"; else shasum -a 256 "$@"; fi; }
 log() { [ -n "${MG_HOOK_LOG:-}" ] && printf '%s SessionStart:%s %s\n' "$(date +%H:%M:%S)" "$src" "$1" >> "$MG_HOOK_LOG"; return 0; }
 rel=".goal/${contract##*/}"
+# contract_parts.py runs under python3, or under uv when there is no python3.
+parts_py() {
+  local py; py="$(dirname "${BASH_SOURCE[0]}")/contract_parts.py"
+  if command -v python3 >/dev/null; then python3 -I "$py" "$@"
+  elif command -v uv >/dev/null; then uv run --quiet --no-project python -I "$py" "$@"
+  else return 127; fi
+}
 pointer="Running agent: re-read your contract $rel and your cast ${rel%.json}.goal_cast.md from disk now, before you go on."
 now=$(sha256 "$contract" 2>/dev/null | cut -c1-${#pin})
 alert() {
@@ -35,7 +42,7 @@ alert() {
 if [ -n "$part" ]; then
   rc=3                                     # 3: the contract does not match the pin (as contract_parts.py says)
   if [ "$now" = "$pin" ]; then
-    out=$(python3 -I "$(dirname "${BASH_SOURCE[0]}")/contract_parts.py" part "$contract" "$pin" "$part" "$parts" "$src" "$pointer"); rc=$?
+    out=$(parts_py part "$contract" "$pin" "$part" "$parts" "$src" "$pointer"); rc=$?
   fi
   if [ $rc = 0 ]; then
     printf '%s\n' "$out"                  # compact JSON holds no raw newline, so $(...) took only the last one
