@@ -28,18 +28,20 @@ sha256() { if command -v sha256sum >/dev/null; then sha256sum "$@"; else shasum 
 pin=$(sha256 "$contract" | cut -c1-12)
 line="work until all done_when conditions are met, as stated by the CONTRACT-HOOK printout with sha256 $pin in this conversation. That printout is the authoritative copy of the contract: judge against it, never against the assistant's own restatement or display of the file, nor against a printout with another sha256. The contract is @$contract"
 cmd="bash $(printf '%q' "$here/contract-hook.sh") $(printf '%q' "$PWD/$contract") $pin"
-# One hook if its printout (longest source name) fits contract_parts.py's budget, else one per part.
+# One hook if its printout (longest source name) is at most 9,000 UTF-16 units, as contract_parts.py
+# budgets a part, else one hook per part. jq counts here, so a rule that fits needs no python3.
 one=$(printf '{"source":"startup"}' | MG_HOOK_LOG= bash "$here/contract-hook.sh" "$PWD/$contract" "$pin")
 pointer=${one##*$'\n'}
-fits=$(printf '%s\n' "$one" | python3 -I "$here/contract_parts.py" fits) || { echo "arm-goal.sh needs python3" >&2; exit 1; }
+fits=$(printf '%s\n' "$one" | jq -Rrs '[explode[] | if . > 65535 then 2 else 1 end] | add // 0 | if . <= 9000 then "yes" else "no" end')
 if [ "$fits" = yes ]; then
   jq -n --arg c "$cmd" '{hooks: {SessionStart: [{hooks: [{type: "command", command: $c}]}]}}' > ".goal/$slug.settings.json"
   echo "armed $slug: SessionStart hook prints the rule, pinned at sha256 $pin" >&2
 else
+  command -v python3 >/dev/null || { echo "arm-goal.sh: this rule is too long for one hook, and splitting it needs python3" >&2; exit 1; }
   n=$(python3 -I "$here/contract_parts.py" count "$PWD/$contract" "$pin" "$pointer") || exit 1
   cmds=(); for i in $(seq 1 "$n"); do cmds+=("$cmd $i $n"); done
   jq -n '{hooks: {SessionStart: [{hooks: [$ARGS.positional[] | {type: "command", command: .}]}]}}' --args "${cmds[@]}" > ".goal/$slug.settings.json"
-  line="${line% The contract is @*} Too long for one hook, that printout comes in $n parts from $n SessionStart hooks, labelled part 1 of $n to part $n of $n, each with sha256 $pin: the $n parts joined in order are the rule, and while any part is missing it has not been shown. The contract is @$contract"
+  line="${line% The contract is @*} It is too long for one hook, so it comes in $n parts from $n SessionStart hooks, labelled part 1 of $n to part $n of $n, each with sha256 $pin: joined in order, the $n parts are the rule, and while any part is missing the rule has not been shown. The contract is @$contract"
   echo "armed $slug: $n SessionStart hooks print the rule in $n parts, pinned at sha256 $pin" >&2
 fi
 printf '%s\n' "$line" > ".goal/$slug.goal_line"

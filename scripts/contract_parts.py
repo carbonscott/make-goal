@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """Split a contract's stopping rule into hook-sized parts. Stdlib only; used by arm-goal.sh and contract-hook.sh.
-usage: contract_parts.py fits                                   "yes" if stdin is at most BUDGET UTF-16 units, else "no"
-       contract_parts.py count <contract> <pin> <pointer>       how many parts the rule needs
+usage: contract_parts.py count <contract> <pin> <pointer>       how many parts the rule needs
        contract_parts.py part <contract> <pin> <i> <N> <source> <pointer>   print part i of N
 
 Claude Code shows a SessionStart hook's stdout whole only up to 10,000 UTF-16 code units (an
@@ -97,9 +96,7 @@ def plan(contract, pin, pointer):
 
 def main(a):
     sys.stdout.reconfigure(encoding="utf-8")
-    if a[:1] == ["fits"]:
-        print("yes" if units(sys.stdin.read()) <= BUDGET else "no")
-    elif a[:1] == ["count"] and len(a) == 4:
+    if a[:1] == ["count"] and len(a) == 4:
         print(len(plan(a[1], a[2], a[3])[1]))
     elif a[:1] == ["part"] and len(a) == 7:
         contract, pin, i, n, src, pointer = a[1], a[2], int(a[3]), int(a[4]), a[5], a[6]
