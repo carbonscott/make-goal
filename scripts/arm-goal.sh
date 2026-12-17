@@ -35,15 +35,15 @@ cmd="bash $(printf '%q' "$here/contract-hook.sh") $(printf '%q' "$PWD/$contract"
 one=$(printf '{"source":"startup"}' | MG_HOOK_LOG= bash "$here/contract-hook.sh" "$PWD/$contract" "$pin")
 pointer=${one##*$'\n'}
 fits=$(jq -nr --arg o "$one"$'\n' '$o | [explode[] | if . > 65535 then 2 else 1 end] | add // 0 | if . <= 9000 then "yes" else "no" end' 2>/dev/null)
-n=1
+# Split mode is always 2 or more parts: contract_parts.py cuts a rule that fits one part in two (its
+# JSON can spell a number shorter than jq's, 1.0 for 1.000), so a rule whose single printout would be
+# too long is never armed as one hook.
 if [ "$fits" != yes ]; then
   command -v python3 >/dev/null || { echo "arm-goal.sh: this rule is too long for one hook, and splitting it needs python3" >&2; exit 1; }
   n=$(python3 -I "$here/contract_parts.py" count "$PWD/$contract" "$pin" "$pointer") || exit 1
+  [ "$n" -ge 2 ] 2>/dev/null || { echo "arm-goal.sh: contract_parts.py split this rule into '$n' parts, not 2 or more; not armed" >&2; exit 1; }
 fi
-# n < 2: the parts' JSON (Python's) can spell a number shorter than jq's (1.0 for 1.000), so a rule
-# jq found just too long may fit one part. Then arm one hook, as for a rule that fits, never a lone
-# "part 1 of 1".
-if [ "$n" -lt 2 ]; then
+if [ "$fits" = yes ]; then
   jq -n --arg c "$cmd" '{hooks: {SessionStart: [{hooks: [{type: "command", command: $c}]}]}}' > ".goal/$slug.settings.json"
   echo "armed $slug: SessionStart hook prints the rule, pinned at sha256 $pin" >&2
 else

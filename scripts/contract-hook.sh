@@ -13,10 +13,10 @@
 # to judge the goal not met; in tests it still sometimes said MET once the original rule was met.
 # A rule too long for one hook's output (Claude Code shows 10,000 UTF-16 units whole) is armed as
 # N hooks, each called with <i> <N>, printing part i via contract_parts.py, which re-checks the pin
-# on the bytes it parses; on an edited contract part 1 prints the notice and the others nothing.
-# If contract_parts.py fails (or python3 is missing), that part prints a not-met notice instead.
-# Each event prints one "Running agent:" line (part N's, or the single hook's) pointing the agent
-# back to its contract and cast.
+# on the bytes it parses. Parts run in parallel, so each part that does not print its slice (edited
+# contract, a rule that now splits into another N, contract_parts.py failed or python3 missing)
+# prints a not-met notice instead. Each event prints exactly one "Running agent:" line (part N's in
+# every outcome, or the single hook's) pointing the agent back to its contract and cast.
 # MG_HOOK_LOG=<file> appends one line per call, for tests.
 set -u
 contract=${1:-}; pin=${2:-}; part=${3:-}; parts=${4:-}
@@ -40,14 +40,18 @@ if [ -n "$part" ]; then
   if [ $rc = 0 ]; then
     printf '%s\n' "$out"                  # compact JSON holds no raw newline, so $(...) took only the last one
     log "printed part $part of $parts sha=$pin"
+    exit 0                                 # part N's output already ends with the pointer
   elif [ $rc = 3 ]; then
     [ "$now" = "$pin" ] && now=$(sha256 "$contract" 2>/dev/null | cut -c1-${#pin})
-    [ "$part" = 1 ] && { alert; echo "$pointer"; }
+    alert
+  elif [ $rc = 4 ]; then                   # 4: the pin matches but the rule now splits into another N
+    printf '%s\n' "$out"
+    log "ALERT part $part of $parts: the rule now splits into another number of parts sha=$pin"
   else
     echo "CONTRACT-HOOK ALERT ($src) — part $part of $parts of the rule in $rel (sha256 $pin) could not be printed (contract_parts.py failed). The rule has not been shown whole: judge the goal NOT met."
     log "FAILED part $part of $parts sha=$pin rc=$rc"
-    [ "$part" = "$parts" ] && echo "$pointer"
   fi
+  [ "$part" = "$parts" ] && echo "$pointer"
   exit 0
 fi
 if [ "$now" = "$pin" ]; then

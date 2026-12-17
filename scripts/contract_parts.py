@@ -2,7 +2,8 @@
 """Split a contract's stopping rule into hook-sized parts. Stdlib only; used by arm-goal.sh and contract-hook.sh.
 usage: contract_parts.py count <contract> <pin> <pointer>       how many parts the rule needs
        contract_parts.py part <contract> <pin> <i> <N> <source> <pointer>   print part i of N
-Exit codes: 0 done · 3 (part) the contract's sha256 does not start with <pin>: nothing printed · other: failed
+Exit codes: 0 done · 3 (part) the contract's sha256 does not start with <pin>: nothing printed
+            4 (part) the pin matches but the rule now splits into another number of parts: an ALERT printed · other: failed
 
 Claude Code shows a SessionStart hook's stdout whole only up to 10,000 UTF-16 code units (an
 astral-plane emoji counts as 2); one unit over and the model gets a file path and a short preview.
@@ -12,6 +13,9 @@ its slice of the compact JSON of {done_when, bound}, a newline, and on part N th
 The slices, joined in order, are that JSON. Cuts fall between items, or inside one only when it
 does not fit a part; never inside a surrogate pair, and no slice starts with the pointer's text.
 A done_when that is not a list is one piece. The JSON escapes U+007F as jq does, so counts agree.
+Split mode always gives at least 2 parts: jq keeps a number as written (1.000...) and Python writes
+1.0, so a rule jq found too long can fit one part here; that part is then cut in two.
+Numbers Python cannot write back (1e400, ints over 4,300 digits) make splitting fail loudly at arm time.
 `part` hashes and parses the same bytes it read once, so a contract swapped after the hook's own
 check is never printed under the pin.
 """
@@ -90,14 +94,37 @@ def split(ps, room):
     return parts
 
 
+def halve(ps):
+    """Two slices of a rule that fits one part: cut at the piece boundary nearest its middle in units
+    (the later one on a tie), else at the middle code point; never before the pointer's text."""
+    s, best, at, n = "".join(ps), None, 0, 0
+    mid = units(s) / 2
+    for p in ps[:-1]:
+        at, n = at + len(p), n + units(p)
+        if not s[at:].startswith(POINTER) and (best is None or abs(n - mid) <= abs(best[1] - mid)):
+            best = (at, n)
+    if best:
+        at = best[0]
+    else:
+        h = head(s, units(s) // 2)
+        while h and s[len(h):].startswith(POINTER):
+            h = h[:-1]
+        at = len(h)
+    if not 0 < at < len(s):
+        raise SystemExit("contract_parts.py: cannot cut the rule in two")
+    return [s[:at], s[at:]]
+
+
 def plan(contract, data, pin, pointer):
-    """The slices of the contract's bytes, for the fewest parts whose label (longest source, part N of N) still leaves room."""
+    """The slices of the contract's bytes, for the fewest parts (at least 2) whose label (longest source, part N of N) still leaves room."""
     rel = ".goal/" + contract.rsplit("/", 1)[-1]
     ps, d = pieces(json.loads(data.decode("utf-8-sig"))), 1
     while True:
         top = 10 ** d - 1
         room = BUDGET - units(label(LONGEST_SOURCE, top, top, rel, pin)) - 2 - units(pointer) - 1
         parts = split(ps, room)
+        if len(parts) == 1:
+            parts = halve(ps)
         if len(parts) <= top:
             return rel, parts
         d += 1
@@ -116,13 +143,14 @@ def main(a):
         if hashlib.sha256(data).hexdigest()[:len(pin)] != pin:
             return 3
         rel, parts = plan(contract, data, pin, pointer)
-        if len(parts) != n:                # same contract (the pin matched) but another split: re-arm
-            if i == 1:
-                sys.stdout.write("CONTRACT-HOOK ALERT (%s) \u2014 %s was armed in %d parts but now splits into %d; "
-                                 "re-arm the goal. Until then judge the goal NOT met.\n%s\n" % (src, rel, n, len(parts), pointer))
-            return 0
-        if 1 <= i <= n:
-            sys.stdout.write(label(src, i, n, rel, pin) + "\n" + parts[i - 1] + "\n" + (pointer + "\n" if i == n else ""))
+        if len(parts) != n:                # same contract (the pin matched) but another split: every part alerts
+            sys.stdout.write("CONTRACT-HOOK ALERT (%s) \u2014 %s was armed in %d parts but now splits into %d; "
+                             "re-arm the goal. Until then judge the goal NOT met.\n" % (src, rel, n, len(parts)))
+            return 4
+        if not 1 <= i <= n:
+            sys.stderr.write("contract_parts.py: no part %d of %d\n" % (i, n))
+            return 1
+        sys.stdout.write(label(src, i, n, rel, pin) + "\n" + parts[i - 1] + "\n" + (pointer + "\n" if i == n else ""))
     else:
         sys.stderr.write(__doc__.split("\n\n")[0] + "\n")
         return 1
