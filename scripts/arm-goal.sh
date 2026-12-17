@@ -15,7 +15,8 @@
 # both rewritten on every run. Prints the start command on stdout, the pin on stderr.
 # The session must be started with --settings (the printed command, or launch-tmux.sh): a /goal
 # line typed into a session without the hook finds no printout and can never be judged met.
-# Exit codes: 0 armed · 1 usage or no contract
+# Exit codes: 0 armed · 1 usage, no contract, or a rule too long for one hook that could not be split
+#             (no python3, or contract_parts.py failed)
 set -u
 slug=${1:-}
 [ -n "$slug" ] || { echo "usage: arm-goal.sh <slug>" >&2; exit 1; }

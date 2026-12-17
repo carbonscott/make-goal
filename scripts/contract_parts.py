@@ -12,14 +12,15 @@ for one hook is printed by N hooks, each at most BUDGET units: a label naming pa
 its slice of the compact JSON of {done_when, bound}, a newline, and on part N the pointer line.
 The slices, joined in order, are that JSON. Cuts fall between items, or inside one only when it
 does not fit a part; never inside a surrogate pair, and no slice starts with the pointer's text.
-A done_when that is not a list is one piece. The JSON escapes U+007F as jq does, so counts agree.
+A done_when that is not a list is one piece. The JSON escapes U+007F and writes a lone surrogate as
+U+FFFD, as jq does, so counts agree. A cut inside an item never leaves a slice ending in whitespace.
 Split mode always gives at least 2 parts: jq keeps a number as written (1.000...) and Python writes
 1.0, so a rule jq found too long can fit one part here; that part is then cut in two.
 Numbers Python cannot write back (1e400, ints over 4,300 digits) make splitting fail loudly at arm time.
 `part` hashes and parses the same bytes it read once, so a contract swapped after the hook's own
 check is never printed under the pin.
 """
-import hashlib, json, sys
+import hashlib, json, re, sys
 
 BUDGET = 9000                    # most a hook prints, in UTF-16 units (Claude Code's limit is 10,000)
 LONGEST_SOURCE = "startup"       # SessionStart sources: startup, resume, clear, compact
@@ -47,8 +48,10 @@ def label(src, i, n, rel, pin):
 
 
 def dump(v):
-    """Compact JSON, strict (no NaN or Infinity), U+007F escaped as jq -c does (it occurs only inside strings)."""
-    return json.dumps(v, ensure_ascii=False, separators=(",", ":"), allow_nan=False).replace("\x7f", "\\u007f")
+    """Compact JSON, strict (no NaN or Infinity), as jq -c writes it: U+007F escaped (it occurs only
+    inside strings), and a lone surrogate escape written as U+FFFD (else no part could be printed)."""
+    s = json.dumps(v, ensure_ascii=False, separators=(",", ":"), allow_nan=False).replace("\x7f", "\\u007f")
+    return re.sub("[\ud800-\udfff]", "\ufffd", s)
 
 
 def pieces(c):
@@ -79,6 +82,8 @@ def split(ps, room):
             h = head(p, room - n)
             while h and p[len(h):].startswith(POINTER):
                 h = h[:-1]                 # never start a slice with the pointer's text
+            if len(h) < len(p):            # a cut inside the item never ends a slice in whitespace,
+                h = h.rstrip() or ("" if cur else h)   # which a reader of the output may trim
             if not h:
                 if not cur:
                     raise SystemExit("contract_parts.py: no room for a part")
@@ -109,6 +114,7 @@ def halve(ps):
         h = head(s, units(s) // 2)
         while h and s[len(h):].startswith(POINTER):
             h = h[:-1]
+        h = h.rstrip() or h                # as in split: no slice ends in whitespace
         at = len(h)
     if not 0 < at < len(s):
         raise SystemExit("contract_parts.py: cannot cut the rule in two")
