@@ -81,6 +81,14 @@ The rules for whoever writes a judge the gate runs:
   `STATE <repo> <hex>`, a fingerprint of the repo's HEAD, status and diff, leaving out
   `.goal/`. A run is fresh while the fingerprint still matches. A judge with no STATE line
   counts as fresh forever, so a PASS from before a later change would still stand.
+- **`<repo>` is the folder that holds `.goal/`,** never the judge's own folder or the git
+  top level above it. A STATE line that names any other folder is an error, and the gate
+  blocks the stop below the stop limit. Every counted run happens in that folder, so
+  `os.getcwd()` is it.
+- **STATE needs a git repository with at least one commit.** Without one, `state` fails.
+  Then the judge prints no STATE line (a note is fine, if it does not start with `STATE `)
+  and goes on with its checks, so its runs count as fresh until there is a commit.
+  `arm-goal.sh` warns at arming when `state` fails in that folder.
 - **Keep the output short.** Print the failing checks, not every passing one. Claude Code
   shortens Bash output over about 30 KB, and the PASS line can be lost. A block shows only
   the last 12 lines.
@@ -92,13 +100,18 @@ The rules for whoever writes a judge the gate runs:
   fingerprint, so the judge's own runs are never fresh.
 - **Finish within `MG_GATE_TIMEOUT_S`** (120 seconds unless set at arming). The gate kills a
   run that takes longer, and that run fails.
-- **Name the judge file in the command.** Arming pins the sha256 of every file the command
-  names. An edited judge blocks the stop until you restore it or re-arm.
+- **Name only the judge file, and files the guardrails freeze, in the command.** Arming
+  pins the sha256 of every file the command names, and `arm-goal.sh` lists them on stderr.
+  An edit to a pinned file blocks every stop until the stop limit, and the message says to
+  restore it or re-arm (running the judge again cannot clear it). So never name a file the
+  loop is meant to change.
 - **Track the files it reads.** The fingerprint sees an untracked file by name only. Run
   `git add -N` on new files the judge reads, or commit them.
+- **Do not count on freshness for gitignored files.** The fingerprint does not see them at
+  all. A judge that reads build output, results or logs rebuilds or checks them itself.
 
-A minimal judge, run from the folder that holds `.goal/` (make-goal writes its own
-`scripts/` folder into `GATE`):
+A minimal judge, run from the folder that holds `.goal/`, so `os.getcwd()` is the folder
+its STATE line must name (make-goal writes its own `scripts/` folder into `GATE`):
 
 ```python
 """judge-auth-size.py: PASS when every file in src/auth is under 200 lines."""
@@ -109,10 +122,10 @@ REPO = os.getcwd()
 
 def main():
     st = subprocess.run([sys.executable, "-I", GATE, "state", REPO], capture_output=True, text=True)
-    if st.returncode != 0:
-        print("FAIL (no STATE line: %s)" % st.stderr.strip())
-        return 1
-    print(st.stdout.strip())                         # first line: STATE <repo> <hex>
+    if st.returncode == 0:
+        print(st.stdout.strip())                     # first line: STATE <repo> <hex>
+    else:                                            # no repo or no commit yet: no STATE line
+        print("note: no STATE line (%s)" % (st.stderr.strip() or "judge_gate.py state failed"))
     checks = []
     files = sorted(glob.glob(os.path.join(REPO, "src/auth/*.py")))
     checks.append(("src/auth holds .py files", bool(files)))
