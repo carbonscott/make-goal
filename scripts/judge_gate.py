@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """make-goal's Stop-hook judge gate. Stdlib only; runs under python3 -I (it imports nothing of its own).
 usage: judge_gate.py state <repo>
+       judge_gate.py judges <contract.json>
        judge_gate.py hook-command --python P --gate G --root DIR --log FILE --limit L --timeout T --judges-json J
        judge_gate.py stop --root DIR --log FILE --limit L --timeout T --judge CMD ... [--pin SHA=FILE ...]
 
@@ -8,9 +9,14 @@ state         prints "STATE <realpath of repo> <hex>", the fingerprint a judge p
               hex = sha256(HEAD + "\\n" + status + "\\n" + diff) over `git -C <repo>` rev-parse HEAD (stripped),
               status --porcelain=v1 --untracked-files=all and diff HEAD --binary, both limited to
               -- . ':(exclude).goal'. Exit 1 when git cannot answer (not a repo, no commit).
-hook-command  prints the Stop hook command arm-goal.sh writes: P -I -c BOOT G <sha256 of G> stop ... || exit 2.
-              BOOT reads G once, runs it only if its sha256 is the one pinned at arming; every file a judge
-              command names is pinned too (--pin). Any failure (missing interpreter, crash) exits 2: a block.
+judges        prints the JSON list of judge commands in the contract's done_when string items (the proof
+              phrase "proven by printing the output of `<cmd>`, which ends in PASS"), for a jq without regex.
+hook-command  prints {"command": C, "pins": [{"path", "sha256"}]} for arm-goal.sh. C, the Stop hook command, is
+              P -I -c BOOT G <sha256 of G> stop ...; then any exit other than 0 or 2 (a missing interpreter or
+              gate script, a crash) prints a JUDGE-GATE line saying the gate did not run, and exits 2. BOOT
+              reads G once and runs it only if its sha256 is the one pinned at arming (else it prints
+              "JUDGE-GATE: G changed since arming; restore it or re-arm" and exits 2). Every regular file a
+              judge command names (a token, or the part after = in --x=y) is pinned too (--pin).
 stop          what the Stop hook runs, hook input JSON on stdin. A run of a judge is a run in the armed folder
               (--root). Per judge command, in order:
               record  the LAST main-thread (not isSidechain) assistant tool_use named Bash whose command is
@@ -18,7 +24,8 @@ stop          what the Stop hook runs, hook input JSON on stdin. A run of a judg
                       run from another folder is another program: skipped), with its tool_result. Fresh (its
                       output's first line starting "STATE " is "STATE <repo> <hex>" with hex == fingerprint of
                       repo now; no STATE line is fresh): it passes iff not is_error and its last non-empty line
-                      starts "PASS"; not run again.
+                      starts "PASS"; not run again. A STATE line naming any folder but --root (realpath) is an
+                      error, here and in the log and the gate's own runs.
                       (No finished run of a command: the record is read once more after 0.5 s.)
               log     else, this session's latest gate run of CMD that passed and was shown: passes while its
                       STATE line is still fresh; not run again.
@@ -29,8 +36,10 @@ stop          what the Stop hook runs, hook input JSON on stdin. A run of a judg
               allow (exit 0, prints nothing) when all pass and none by rerun; show (exit 2, stderr starts
               "JUDGE-GATE ran `CMD` itself" then its whole output, verbatim) when all pass and at least one
               by rerun; block (exit 2, stderr starts "JUDGE-GATE", one "Run exactly: CMD" line per failing
-              command, never for a passing one) otherwise. Errors (a pinned file changed, no or unreadable
-              transcript_path, an exception while deciding, the log unwritable) block too, naming every CMD.
+              command, never for a passing one) otherwise. Errors (no or unreadable transcript_path, a STATE
+              line naming another folder, an exception while deciding, the log unwritable) block too, naming
+              every CMD; a pinned file that changed blocks naming the file, with no "Run exactly" (running a
+              judge cannot clear it: restore the file or re-arm).
               At call n >= --limit: a block, from a judge's verdict or from an error, lets the stop through
               instead (allow-ceiling: exit 0, nothing on stderr, stdout {"continue": false, "stopReason":
               "JUDGE-GATE: " CEILING, "systemMessage": the same with the stop count and what failed}); a show
@@ -50,11 +59,16 @@ TAIL = 12                      # lines of a failing judge's output quoted in a b
 BOOT = ('import sys,os,hashlib;p,h=sys.argv[1],sys.argv[2];'
         'b=open(p,"rb").read() if os.path.isfile(p) and os.access(p,os.R_OK) else None;'
         '(b is not None and hashlib.sha256(b).hexdigest()==h) or '
-        'sys.exit("JUDGE-GATE: %s changed since arming; restore it or re-arm"%p);'
+        '(sys.stderr.write("JUDGE-GATE: %s changed since arming; restore it or re-arm\\n"%p),sys.exit(2));'
         'sys.argv=[p]+sys.argv[3:];'
         'exec(compile(b,p,"exec"),{"__name__":"__main__","__file__":p,"__builtins__":__builtins__})')
+# After the gate: exit 0 and 2 pass through as they are; any other exit (the interpreter or the gate script
+# missing, a crash before the gate could report) is explained and turned into a block. Runs under /bin/sh.
+AFTER = ('; r=$?; [ $r -eq 0 ] && exit 0; [ $r -eq 2 ] && exit 2; echo "JUDGE-GATE: the gate did not run (exit $r): '
+         'its interpreter or script is missing or broken; restore it or re-arm the goal" >&2; exit 2')
 # The hook command is echoed in every block Claude Code shows; it must not hold what the gate's own messages say.
 NOT_IN_COMMAND = ("JUDGE-GATE ran", "Run exactly")
+JUDGE_RE = re.compile(r"proven by printing the output of `([^`]+)`,? (?:which ends|ending) in PASS")
 
 
 def git_out(repo, *args):
@@ -148,13 +162,26 @@ def cmd_hook_command(argv):
              "--limit", str(limit), "--timeout", str(timeout)]
     for j in judges:
         parts += ["--judge", j]
-    for sha, f in pins_for(judges, root):
+    pins = pins_for(judges, root)
+    for sha, f in pins:
         parts += ["--pin", "%s=%s" % (sha, f)]
-    cmd = " ".join(shlex.quote(x) for x in parts) + " || exit 2"
+    cmd = " ".join(shlex.quote(x) for x in parts) + AFTER
     for s in NOT_IN_COMMAND:
         if s in cmd:
             raise ValueError("a judge command holds %r, which the gate's messages use" % s)
-    sys.stdout.write(cmd + "\n")
+    sys.stdout.write(json.dumps({"command": cmd, "pins": [{"path": f, "sha256": sha} for sha, f in pins]}) + "\n")
+    return 0
+
+
+def cmd_judges(argv):
+    """The judge commands of a contract, as arm-goal.sh's jq finds them (for a jq without regex support)."""
+    if len(argv) != 1:
+        sys.stderr.write("usage: judge_gate.py judges <contract.json>\n")
+        return 1
+    with open(argv[0], "rb") as f:
+        dw = json.loads(f.read().decode("utf-8")).get("done_when")
+    cmds = [c for it in dw if isinstance(it, str) for c in JUDGE_RE.findall(it)] if isinstance(dw, list) else []
+    sys.stdout.write(json.dumps(cmds) + "\n")
     return 0
 
 
@@ -178,15 +205,32 @@ def state_line(out):
     return None
 
 
-def fresh(line):
-    """No STATE line: fresh. Else fresh iff the repo it names still has that fingerprint."""
-    if line is None:
-        return True
+def parse_state(line):
+    """(repo, hex) of a well-formed STATE line, else None."""
     rest = line[len(STATE):].rsplit(" ", 1)
     if len(rest) != 2 or not rest[0] or not re.fullmatch(r"[0-9a-f]{64}", rest[1]):
+        return None
+    return rest[0], rest[1]
+
+
+def check_folder(line, root):
+    """A well-formed STATE line must name the armed folder: any other folder is an error, not stale or fresh."""
+    ps = parse_state(line) if line is not None else None
+    if ps and os.path.realpath(ps[0]) != os.path.realpath(root):
+        raise GateError("the judge's STATE line names %s, not the folder that holds .goal/ (%s); fix the judge to "
+                        "run judge_gate.py state on that folder" % (ps[0], root))
+
+
+def fresh(line, root):
+    """No STATE line: fresh. Else fresh iff the armed folder it names still has that fingerprint."""
+    if line is None:
+        return True
+    check_folder(line, root)
+    ps = parse_state(line)
+    if ps is None:
         return False
     try:
-        return fingerprint(rest[0]) == rest[1]
+        return fingerprint(ps[0]) == ps[1]
     except (OSError, RuntimeError):
         return False
 
@@ -307,7 +351,7 @@ def ceiling(n, limit, what):
     return 0
 
 
-def error_exit(reason, judges, logp, n, limit, session):
+def error_exit(reason, judges, logp, n, limit, session, pin=False):
     """An error once the input parsed: block below the limit, allow-ceiling at it; logged (best effort)."""
     decision = "allow-ceiling" if n >= limit else "block"
     try:
@@ -317,6 +361,12 @@ def error_exit(reason, judges, logp, n, limit, session):
         pass
     if decision == "allow-ceiling":
         return ceiling(n, limit, "error: %s; not settled: %s" % (reason, ", ".join(judges)))
+    if pin:
+        sys.stderr.write("JUDGE-GATE error: %s. The gate pins every file a judge command names, so no judge run "
+                         "counts until the file is restored or the goal is re-armed with arm-goal.sh; running a "
+                         "judge again cannot clear this. If the change is your own work, do not undo it: say in "
+                         "your reply which file changed, so the user can re-arm.\n" % reason)
+        return 2
     return error_block(reason, judges)
 
 
@@ -342,17 +392,18 @@ def judge(cmd, rows, logged, root, timeout):
     if rec is not None:
         out, is_error = rec
         st = state_line(out)
-        if fresh(st):
+        if fresh(st, root):
             ok = passed(out, is_error)
             why = "" if ok else "your last run of it in this session failed (%s)" % (
                 "it exited non-zero" if is_error else "its last line does not start with PASS")
             return dict(command=cmd, source="record", pass_=ok, state=st, out=out, why=why)
     st = from_log(logged, cmd)
-    if st != "" and fresh(st):
+    if st != "" and fresh(st, root):
         return dict(command=cmd, source="log", pass_=True, state=st, out="", why="")
     seen = "your last run of it is stale (the repo changed since)" if rec is not None else \
         "this session holds no finished run of it"
     out, rc = rerun(cmd, root, timeout)
+    check_folder(state_line(out), root)
     if rc is None:
         return dict(command=cmd, source="timeout", pass_=False, state=state_line(out), out=out,
                     why="%s, so the gate ran it itself, and it did not finish within %d s (MG_GATE_TIMEOUT_S); "
@@ -379,14 +430,16 @@ def cmd_stop(argv):
     try:
         logged = [l for l in read_log(logp) if l.get("session") == session]
         n += len(logged)
+        changed = []
         for sha, path in (p.split("=", 1) for p in o["pin"]):
             try:
                 now = sha256_file(path)
             except OSError:
                 now = "missing"
             if now != sha:
-                raise PinError("%s changed since arming (sha256 now %s, armed %s); restore it or re-arm"
-                               % (path, now[:12], sha[:12]))
+                changed.append("%s (sha256 now %s, armed %s)" % (path, now[:12], sha[:12]))
+        if changed:
+            raise PinError("%s changed since arming; restore it or re-arm" % "; ".join(changed))
         tp = hin.get("transcript_path")
         if not isinstance(tp, str) or not tp:
             raise RuntimeError("the Stop hook input names no transcript_path")
@@ -401,8 +454,8 @@ def cmd_stop(argv):
         for r in results:
             r["pass"] = r.pop("pass_")
     except Exception as e:
-        reason = str(e) if isinstance(e, PinError) else "%s: %s" % (type(e).__name__, e)
-        return error_exit(reason, judges, logp, n, limit, session)
+        reason = str(e) if isinstance(e, GateError) else "%s: %s" % (type(e).__name__, e)
+        return error_exit(reason, judges, logp, n, limit, session, pin=isinstance(e, PinError))
 
     failing = [r for r in results if not r["pass"]]
     if not failing:
@@ -442,7 +495,11 @@ def cmd_stop(argv):
     return 2
 
 
-class PinError(Exception):
+class GateError(Exception):
+    """An error whose message is meant for the agent as it is."""
+
+
+class PinError(GateError):
     pass
 
 
@@ -456,6 +513,12 @@ def main(argv):
             sys.stderr.write("JUDGE-GATE error: %s: %s. This stop is blocked (the gate fails closed).\n"
                              % (type(e).__name__, e))
             return 2
+    if argv and argv[0] == "judges":
+        try:
+            return cmd_judges(argv[1:])
+        except (OSError, ValueError, AttributeError, TypeError) as e:
+            sys.stderr.write("judge_gate.py judges: %s: %s\n" % (type(e).__name__, e))
+            return 1
     if argv and argv[0] == "hook-command":
         try:
             return cmd_hook_command(argv[1:])

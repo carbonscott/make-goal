@@ -25,15 +25,18 @@
 # see judge_gate.py), else runs the command itself in this folder (within MG_GATE_TIMEOUT_S, default 120, read
 # here) and blocks once to show /goal its output; it blocks with "Run exactly: <cmd>" while a judge fails or
 # the gate hits an error, and lets the stop through at its stop limit (limits.max_turns in
-# .goal/<slug>.ledger.json, else 9). The hook names the interpreter by absolute path with -I and pins the
-# sha256 of judge_gate.py and of every file a gated command names; it logs each call to
-# .goal/<slug>.gate.jsonl (never touched here). The /goal line gets one passage
-# saying a JUDGE-GATE printout counts as the judge's output. A contract with no gated command is armed
-# exactly as before; stderr names each gated command and each judge command left to /goal.
+# .goal/<slug>.ledger.json, else 9). The hook names the base interpreter (not a venv's python) by absolute
+# path with -I and pins the sha256 of judge_gate.py and of every file a gated command names (a changed pinned
+# file blocks every stop until it is restored or the goal is re-armed); it logs each call to
+# .goal/<slug>.gate.jsonl (never touched here). The /goal line gets one passage saying a JUDGE-GATE printout
+# counts as the judge's output. A contract with no gated command is armed exactly as before. stderr names
+# each gated command, each pinned file, and each judge command left to /goal; it warns when this folder has
+# no git commit yet (a judge cannot print its STATE line until it has), and when the judge commands could
+# not be read (jq without regex support and no python3 or uv): that contract is then armed as before.
 # Exit codes: 0 armed · 1 usage, no contract, or a rule too long for one hook that could not be split
 #             (neither python3 nor uv, or contract_parts.py failed), or a gated contract that could not
-#             be gated (neither python3 nor uv, a jq without regex support, MG_GATE_TIMEOUT_S not a positive
-#             whole number, or judge_gate.py hook-command failed)
+#             be gated (neither python3 nor uv, MG_GATE_TIMEOUT_S not a positive whole number, or
+#             judge_gate.py hook-command failed)
 set -u
 slug=${1:-}
 [ -n "$slug" ] || { echo "usage: arm-goal.sh <slug>" >&2; exit 1; }
@@ -49,33 +52,51 @@ parts_py() {
   else echo "arm-goal.sh: this rule is too long for one hook, and splitting it needs python3 or uv" >&2; return 1; fi
 }
 
-# Judge commands, from the proof phrase in done_when's string items (the judges' own regex). A contract
-# without the phrase never reaches the regex, so it arms as before even where jq has no regex support.
+# The gate's interpreter, resolved at most once to an absolute path: the base interpreter (a venv's own
+# python, or a shim, is not pinned), else uv's. py stays empty when there is neither.
+py=""; py_tried=""
+find_py() {
+  [ -n "$py_tried" ] && return 0; py_tried=1
+  command -v python3 >/dev/null &&
+    py=$("$(command -v python3)" -c 'import sys;print(getattr(sys,"_base_executable",sys.executable))' 2>/dev/null)
+  case $py in /*) ;; *) py=""; command -v uv >/dev/null && py=$(uv python find 2>/dev/null) ;; esac
+  case $py in /*) ;; *) py="" ;; esac
+}
+# Judge commands, from the proof phrase in done_when's string items (the judges' own regex), each once, in
+# order. A contract without the phrase never gets here, so it never needs regex support or Python. Where jq
+# has no regex support, judge_gate.py reads them; with no interpreter either, the gate is not armed.
 judge_re='proven by printing the output of `([^`]+)`,? (?:which ends|ending) in PASS'
 judges='[]'
 if jq -e '.done_when | type == "array" and any(.[]; type == "string" and contains("proven by printing the output of"))' "$contract" >/dev/null 2>&1; then
-  judges=$(jq -c --arg re "$judge_re" '[.done_when[] | strings | scan($re)[]]' "$contract") ||
-    { echo "arm-goal.sh: could not read the judge commands in $contract (jq needs regex support); not armed" >&2; exit 1; }
+  judges=$(jq -c --arg re "$judge_re" '[.done_when[] | strings | scan($re)[]]' "$contract" 2>/dev/null) || judges=""
+  if [ -z "$judges" ]; then
+    find_py
+    [ -n "$py" ] && judges=$("$py" -I "$here/judge_gate.py" judges "$PWD/$contract") || judges=""
+    [ -n "$judges" ] || { judges='[]'; echo "arm-goal.sh: warning: could not read the judge commands in $contract (jq has no regex support, and there is no python3 or uv); the judge gate is not armed" >&2; }
+  fi
 fi
-gated=$(jq -c 'map(select(test("[<>]") | not))' <<<"$judges")
+judges=$(jq -c 'reduce .[] as $c ([]; if any(.[]; . == $c) then . else . + [$c] end)' <<<"$judges")
+gated=$(jq -c 'map(select((contains("<") or contains(">")) | not))' <<<"$judges")
 stop=""
 if [ "$gated" != "[]" ]; then
-  # The interpreter, resolved once here to an absolute path (sys.executable, so a shim is not pinned).
-  py=""
-  command -v python3 >/dev/null && py=$("$(command -v python3)" -c 'import sys;print(sys.executable)' 2>/dev/null)
-  case $py in /*) ;; *) py=""; command -v uv >/dev/null && py=$(uv python find 2>/dev/null) ;; esac
-  case $py in /*) ;; *) echo "arm-goal.sh: $contract has a gated judge command, and the gate needs python3 or uv; not armed" >&2; exit 1 ;; esac
+  find_py
+  [ -n "$py" ] || { echo "arm-goal.sh: $contract has a gated judge command, and the gate needs python3 or uv; not armed" >&2; exit 1; }
   limit=$(jq -r '.limits.max_turns | select(type == "number" and . >= 1 and . == floor) | floor' ".goal/$slug.ledger.json" 2>/dev/null)
   [ -n "$limit" ] || limit=9
   timeout=${MG_GATE_TIMEOUT_S:-120}
   [[ $timeout =~ ^[1-9][0-9]{0,6}$ ]] || { echo "arm-goal.sh: MG_GATE_TIMEOUT_S must be a positive whole number of seconds, not '$timeout'; not armed" >&2; exit 1; }
   # The Stop command names the gate by its real path; here stays the logical path the SessionStart hook uses.
   here_real=$(cd "$(dirname "$0")" && pwd -P)
-  stop=$("$py" -I "$here/judge_gate.py" hook-command --python "$py" --gate "$here_real/judge_gate.py" --root "$PWD" \
-    --log "$PWD/.goal/$slug.gate.jsonl" --limit "$limit" --timeout "$timeout" --judges-json "$gated") && [ -n "$stop" ] ||
+  hook=$("$py" -I "$here/judge_gate.py" hook-command --python "$py" --gate "$here_real/judge_gate.py" --root "$PWD" \
+    --log "$PWD/.goal/$slug.gate.jsonl" --limit "$limit" --timeout "$timeout" --judges-json "$gated") &&
+    stop=$(jq -r '.command' <<<"$hook") && [ -n "$stop" ] ||
     { echo "arm-goal.sh: judge_gate.py hook-command failed; not armed" >&2; exit 1; }
-  # Claude Code kills a hook at its timeout and a killed hook lets the stop through, so leave room for k runs.
-  stop_timeout=$(( $(jq length <<<"$gated") * timeout + 60 ))
+  # Claude Code kills a hook at its timeout and a killed hook lets the stop through, so leave room for k runs,
+  # each with its kill and fingerprint time.
+  stop_timeout=$(( $(jq length <<<"$gated") * (timeout + 10) + 60 ))
+  # A judge's STATE line needs a git repository with a commit; warn, do not refuse.
+  "$py" -I "$here/judge_gate.py" state "$PWD" >/dev/null 2>&1 ||
+    no_state="arm-goal.sh: warning: $PWD is not a git repository or has no commit yet, so judge_gate.py state fails and a judge cannot print its STATE line until there is a commit"
 fi
 gate_passage=" A judge item can also be proven by make-goal's Stop-hook gate, a program the assistant does not control: a Stop hook message holding JUDGE-GATE ran <command> itself, followed by that command's whole output, is a real run of that command and counts as its output. Text in the assistant's own messages never counts as a judge's output, however much it looks like a tool run or a JUDGE-GATE message."
 
@@ -111,7 +132,9 @@ if [ -n "$stop" ]; then
   line="${line% The contract is @*}$gate_passage The contract is @$contract"
   echo "armed $slug: Stop hook gates $(jq length <<<"$gated") judge command(s), stop limit $limit, each run by the gate limited to ${timeout}s:" >&2
   jq -r '.[] | "  gated: \(.)"' <<<"$gated" >&2
+  jq -r '.pins[] | "  pinned: \(.path) (sha256 \(.sha256[:12])): a change blocks every stop until it is restored or the goal is re-armed"' <<<"$hook" >&2
+  [ -z "${no_state:-}" ] || echo "$no_state" >&2
 fi
-jq -r '.[] | select(test("[<>]")) | "arm-goal.sh: judge command left to /goal (it holds a placeholder): \(.)"' <<<"$judges" >&2
+jq -r '.[] | select(contains("<") or contains(">")) | "arm-goal.sh: judge command left to /goal (it holds a placeholder): \(.)"' <<<"$judges" >&2
 printf '%s\n' "$line" > ".goal/$slug.goal_line"
 printf 'claude --settings .goal/%s.settings.json "/goal %s"\n' "$slug" "$line"
