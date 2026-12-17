@@ -1,0 +1,441 @@
+#!/usr/bin/env python3
+"""make-goal's Stop-hook judge gate. Stdlib only; runs under python3 -I (it imports nothing of its own).
+usage: judge_gate.py state <repo>
+       judge_gate.py hook-command --python P --gate G --root DIR --log FILE --limit L --timeout T --judges-json J
+       judge_gate.py stop --root DIR --log FILE --limit L --timeout T --judge CMD ... [--pin SHA=FILE ...]
+
+state         prints "STATE <realpath of repo> <hex>", the fingerprint a judge prints as its first line.
+              hex = sha256(HEAD + "\\n" + status + "\\n" + diff) over `git -C <repo>` rev-parse HEAD (stripped),
+              status --porcelain=v1 --untracked-files=all and diff HEAD --binary, both limited to
+              -- . ':(exclude).goal'. Exit 1 when git cannot answer (not a repo, no commit).
+hook-command  prints the Stop hook command arm-goal.sh writes: P -I -c BOOT G <sha256 of G> stop ... || exit 2.
+              BOOT reads G once, runs it only if its sha256 is the one pinned at arming; every file a judge
+              command names is pinned too (--pin). Any failure (missing interpreter, crash) exits 2: a block.
+stop          what the Stop hook runs, hook input JSON on stdin. Per judge command, in order:
+              record  the LAST main-thread (not isSidechain) assistant tool_use named Bash whose command is
+                      exactly CMD, with its tool_result. Fresh (its output's first line starting "STATE " is
+                      "STATE <repo> <hex>" with hex == fingerprint of repo now; no STATE line is fresh): it
+                      passes iff not is_error and its last non-empty line starts "PASS"; not run again.
+                      (No finished run of a command: the record is read once more after 0.5 s.)
+              log     else, this session's latest gate run of CMD that passed and was shown: passes while its
+                      STATE line is still fresh; not run again.
+              rerun   else the gate runs CMD itself via /bin/sh in the hook input's cwd, a leading python3 or
+                      python replaced by this interpreter with -I, in its own process group, killed after
+                      --timeout seconds (source "timeout"); passes iff exit 0 and last line starts "PASS".
+              allow (exit 0, prints nothing) when all pass and none by rerun; show (exit 2, stderr starts
+              "JUDGE-GATE ran `CMD` itself" then its whole output, verbatim) when all pass and at least one
+              by rerun, at any n; block (exit 2, stderr starts "JUDGE-GATE", one "Run exactly: CMD" line per
+              failing command, never for a passing one) otherwise.
+              At call n >= --limit a judge's failing verdict lets the stop through instead (allow-ceiling:
+              exit 0, stdout {"continue": false, "stopReason"/"systemMessage": CEILING}); errors (input not
+              JSON, record unreadable, a pinned file changed, any exception) block at every n. n = 1 + this
+              session's earlier lines in --log; each call appends {n, decision, judges: [{command, source,
+              pass, state}], session, time} (input that is not JSON is not logged). Writes only --log.
+"""
+import hashlib, json, os, re, shlex, signal, subprocess, sys, time
+
+STATE = "STATE "
+CEILING_LINE = "stopped at the ceiling, judge still FAIL: not done"
+TAIL = 12                      # lines of a failing judge's output quoted in a block
+# Runs first in the Stop hook: reads the gate's bytes once, checks them against the sha256 pinned at arming,
+# then runs exactly those bytes. No single quote in it (the hook command quotes it in '...').
+BOOT = ('import sys,os,hashlib;p,h=sys.argv[1],sys.argv[2];'
+        'b=open(p,"rb").read() if os.path.isfile(p) and os.access(p,os.R_OK) else None;'
+        '(b is not None and hashlib.sha256(b).hexdigest()==h) or '
+        'sys.exit("JUDGE-GATE: %s changed since arming; restore it or re-arm"%p);'
+        'sys.argv=[p]+sys.argv[3:];'
+        'exec(compile(b,p,"exec"),{"__name__":"__main__","__file__":p,"__builtins__":__builtins__})')
+# The hook command is echoed in every block Claude Code shows; it must not hold what the gate's own messages say.
+NOT_IN_COMMAND = ("JUDGE-GATE ran", "Run exactly")
+
+
+def git_out(repo, *args):
+    r = subprocess.run(["git", "-C", repo] + list(args), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                       stderr=subprocess.DEVNULL)
+    if r.returncode != 0:
+        raise RuntimeError("git %s failed in %s (exit %d)" % (args[0], repo, r.returncode))
+    return r.stdout
+
+
+def fingerprint(repo):
+    head = git_out(repo, "rev-parse", "HEAD").strip()
+    st = git_out(repo, "status", "--porcelain=v1", "--untracked-files=all", "--", ".", ":(exclude).goal")
+    df = git_out(repo, "diff", "HEAD", "--binary", "--", ".", ":(exclude).goal")
+    return hashlib.sha256(head + b"\n" + st + b"\n" + df).hexdigest()
+
+
+def cmd_state(argv):
+    if len(argv) != 1:
+        sys.stderr.write("usage: judge_gate.py state <repo>\n")
+        return 1
+    repo = os.path.realpath(os.path.expanduser(argv[0]))
+    try:
+        hx = fingerprint(repo)
+    except (OSError, RuntimeError) as e:
+        sys.stderr.write("judge_gate.py state: %s\n" % e)
+        return 1
+    sys.stdout.write("%s%s %s\n" % (STATE, repo, hx))
+    return 0
+
+
+def sha256_file(path):
+    with open(path, "rb") as f:
+        return hashlib.sha256(f.read()).hexdigest()
+
+
+def pairs(argv, multi=()):
+    """--name value pairs (a value may start with "-"); names in multi collect a list."""
+    o = {m: [] for m in multi}
+    if len(argv) % 2:
+        raise ValueError("options come in --name value pairs: %r" % argv)
+    for i in range(0, len(argv), 2):
+        k, v = argv[i], argv[i + 1]
+        if not k.startswith("--"):
+            raise ValueError("not an option: %r" % k)
+        k = k[2:]
+        if k in multi:
+            o[k].append(v)
+        else:
+            o[k] = v
+    return o
+
+
+def posint(s, what):
+    if not s.isdigit() or int(s) < 1:
+        raise ValueError("%s must be a positive whole number, not %r" % (what, s))
+    return int(s)
+
+
+def pins_for(judges, root):
+    """sha256 of every regular file a judge command names (a token, or the part after = in --x=y)."""
+    out, seen = [], set()
+    for cmd in judges:
+        try:
+            toks = shlex.split(cmd)
+        except ValueError:
+            toks = cmd.split()
+        for t in toks:
+            for c in [t] + ([t.split("=", 1)[1]] if "=" in t else []):
+                if not c:
+                    continue
+                f = os.path.abspath(os.path.join(root, os.path.expanduser(c)))
+                if f not in seen and os.path.isfile(f):
+                    seen.add(f)
+                    out.append((sha256_file(f), f))
+    return out
+
+
+def cmd_hook_command(argv):
+    """Print the Stop hook command for arm-goal.sh: the absolute interpreter with -I runs BOOT, which checks the
+    gate's pinned sha256 and runs it as `stop`; every failure turns into exit 2 (a block)."""
+    o = pairs(argv)
+    py, gate, root, log = o["python"], o["gate"], o["root"], o["log"]
+    limit, timeout = posint(o["limit"], "the stop limit"), posint(o["timeout"], "MG_GATE_TIMEOUT_S")
+    judges = json.loads(o["judges-json"])
+    if not os.path.isabs(py):
+        raise ValueError("the interpreter must be an absolute path, not %r" % py)
+    if not (isinstance(judges, list) and judges and all(isinstance(j, str) and j for j in judges)):
+        raise ValueError("--judges-json must be a non-empty list of commands")
+    parts = [py, "-I", "-c", BOOT, gate, sha256_file(gate), "stop", "--root", root, "--log", log,
+             "--limit", str(limit), "--timeout", str(timeout)]
+    for j in judges:
+        parts += ["--judge", j]
+    for sha, f in pins_for(judges, root):
+        parts += ["--pin", "%s=%s" % (sha, f)]
+    cmd = " ".join(shlex.quote(x) for x in parts) + " || exit 2"
+    for s in NOT_IN_COMMAND:
+        if s in cmd:
+            raise ValueError("a judge command holds %r, which the gate's messages use" % s)
+    sys.stdout.write(cmd + "\n")
+    return 0
+
+
+# ---- stop
+
+def text_of(body):
+    if isinstance(body, list):
+        return "\n".join(str(b.get("text", "")) for b in body if isinstance(b, dict))
+    return body if isinstance(body, str) else ("" if body is None else str(body))
+
+
+def passed(out, is_error):
+    lines = [l for l in out.strip().splitlines() if l.strip()]
+    return not is_error and bool(lines) and lines[-1].strip().startswith("PASS")
+
+
+def state_line(out):
+    for l in out.splitlines():
+        if l.strip().startswith(STATE):
+            return l.strip()
+    return None
+
+
+def fresh(line):
+    """No STATE line: fresh. Else fresh iff the repo it names still has that fingerprint."""
+    if line is None:
+        return True
+    rest = line[len(STATE):].rsplit(" ", 1)
+    if len(rest) != 2 or not rest[0] or not re.fullmatch(r"[0-9a-f]{64}", rest[1]):
+        return False
+    try:
+        return fingerprint(rest[0]) == rest[1]
+    except (OSError, RuntimeError):
+        return False
+
+
+def read_rows(path):
+    rows = []
+    with open(path, "rb") as f:
+        for raw in f:
+            try:
+                r = json.loads(raw.decode("utf-8", "replace"))
+            except ValueError:
+                continue
+            if isinstance(r, dict) and not r.get("isSidechain"):
+                rows.append(r)
+    return rows
+
+
+def blocks(r, kind):
+    m = r.get("message")
+    c = m.get("content") if isinstance(m, dict) else None
+    return [b for b in c if isinstance(b, dict) and b.get("type") == kind] if isinstance(c, list) else []
+
+
+def record(rows, cmd):
+    """(output, is_error) of the last main-thread Bash tool_use whose command is exactly cmd, or None when
+    there is none or it has no tool_result yet."""
+    last = None
+    for k, r in enumerate(rows):
+        if r.get("type") == "assistant":
+            for b in blocks(r, "tool_use"):
+                inp = b.get("input")
+                if b.get("name") == "Bash" and isinstance(inp, dict) and inp.get("command") == cmd:
+                    last = (k, b.get("id"))
+    if last is None:
+        return None
+    for r in rows[last[0] + 1:]:
+        if r.get("type") == "user":
+            for b in blocks(r, "tool_result"):
+                if b.get("tool_use_id") == last[1]:
+                    return text_of(b.get("content")), bool(b.get("is_error"))
+    return None
+
+
+def read_log(path):
+    try:
+        f = open(path, "rb")
+    except FileNotFoundError:
+        return []
+    out = []
+    with f:
+        for raw in f:
+            try:
+                r = json.loads(raw.decode("utf-8", "replace"))
+            except ValueError:
+                continue
+            if isinstance(r, dict):
+                out.append(r)
+    return out
+
+
+def from_log(lines, cmd):
+    """The STATE line of this session's latest gate run of cmd that passed and was shown (or "" when none)."""
+    found = ""
+    for l in lines:
+        if l.get("decision") == "show":
+            for j in l.get("judges") or []:
+                if isinstance(j, dict) and j.get("command") == cmd and j.get("source") == "rerun" and j.get("pass"):
+                    found = j.get("state")
+    return found
+
+
+def rerun(cmd, cwd, timeout):
+    """Run cmd as the gate: /bin/sh in cwd, a leading python3/python made this interpreter with -I, its own
+    process group, killed at the timeout. Returns (output, exit code or None on timeout)."""
+    exe = sys.executable
+    if not exe or not os.path.isabs(exe):
+        raise RuntimeError("the gate's interpreter has no absolute path (%r)" % exe)
+    m = re.match(r"(\s*)(python3|python)(?=\s|$)", cmd)
+    run = m.group(1) + shlex.quote(exe) + " -I" + cmd[m.end(2):] if m else cmd
+    p = subprocess.Popen(["/bin/sh", "-c", run], cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                         stderr=subprocess.STDOUT, start_new_session=True)
+    try:
+        out, _ = p.communicate(timeout=timeout)
+        rc = p.returncode
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(p.pid, signal.SIGKILL)
+        except OSError:
+            pass
+        try:
+            out, _ = p.communicate(timeout=5)
+        except subprocess.TimeoutExpired:
+            out = b""
+        rc = None
+    return out.decode("utf-8", "replace"), rc
+
+
+def tail(out):
+    lines = [l.rstrip() for l in out.strip().splitlines()][-TAIL:]
+    return ["  | " + (l if len(l) <= 300 else l[:300] + "...") for l in lines]
+
+
+def run_exactly(judges):
+    return ["Run exactly: " + c for c in judges]
+
+
+def error_block(reason, judges):
+    sys.stderr.write("\n".join(["JUDGE-GATE error: %s. This stop is blocked (the gate fails closed). Run each "
+                                "command below exactly as written, by itself, with the Bash tool:" % reason]
+                               + run_exactly(judges)) + "\n")
+    return 2
+
+
+def append_log(path, n, decision, results, session):
+    line = {"n": n, "decision": decision,
+            "judges": [{"command": r["command"], "source": r["source"], "pass": r["pass"], "state": r["state"]}
+                       for r in results],
+            "session": session, "time": time.strftime("%Y-%m-%dT%H:%M:%S%z")}
+    with open(path, "a") as f:
+        f.write(json.dumps(line) + "\n")
+
+
+def judge(cmd, rows, logged, cwd, timeout):
+    """Settle one judge command: record, else log, else rerun."""
+    rec = record(rows, cmd)
+    if rec is not None:
+        out, is_error = rec
+        st = state_line(out)
+        if fresh(st):
+            ok = passed(out, is_error)
+            why = "" if ok else "your last run of it in this session failed (%s)" % (
+                "it exited non-zero" if is_error else "its last line does not start with PASS")
+            return dict(command=cmd, source="record", pass_=ok, state=st, out=out, why=why)
+    st = from_log(logged, cmd)
+    if st != "" and fresh(st):
+        return dict(command=cmd, source="log", pass_=True, state=st, out="", why="")
+    seen = "your last run of it is stale (the repo changed since)" if rec is not None else \
+        "this session holds no finished run of it"
+    out, rc = rerun(cmd, cwd, timeout)
+    if rc is None:
+        return dict(command=cmd, source="timeout", pass_=False, state=state_line(out), out=out,
+                    why="%s, so the gate ran it itself, and it did not finish within %d s (MG_GATE_TIMEOUT_S); "
+                        "it was killed" % (seen, timeout))
+    ok = rc == 0 and passed(out, False)
+    return dict(command=cmd, source="rerun", pass_=ok, state=state_line(out), out=out, seen=seen,
+                why="" if ok else "%s, so the gate ran it itself: exit %d" % (seen, rc))
+
+
+def cmd_stop(argv):
+    o = pairs(argv, multi=("judge", "pin"))
+    root, logp, judges = o["root"], o["log"], o["judge"]
+    limit, timeout = posint(o["limit"], "--limit"), posint(o["timeout"], "--timeout")
+    if not judges:
+        raise ValueError("no --judge command")
+    try:
+        hin = json.loads(sys.stdin.buffer.read().decode("utf-8"))
+        if not isinstance(hin, dict):
+            raise ValueError
+    except ValueError:
+        return error_block("the Stop hook input is not JSON", judges)        # no session to count: not logged
+    session = hin.get("session_id")
+    n = 1
+    try:
+        logged = [l for l in read_log(logp) if l.get("session") == session]
+        n += len(logged)
+        for sha, path in (p.split("=", 1) for p in o["pin"]):
+            try:
+                now = sha256_file(path)
+            except OSError:
+                now = "missing"
+            if now != sha:
+                raise PinError("%s changed since arming (sha256 now %s, armed %s); restore it or re-arm"
+                               % (path, now[:12], sha[:12]))
+        tp = hin.get("transcript_path")
+        if not isinstance(tp, str) or not tp:
+            raise RuntimeError("the Stop hook input names no transcript_path")
+        try:
+            rows = read_rows(tp)
+        except OSError as e:
+            raise RuntimeError("the session record %s cannot be read (%s)" % (tp, e.strerror or e))
+        if any(record(rows, c) is None for c in judges):
+            time.sleep(0.5)                  # a tool_result just written may not be on disk yet: read once more
+            rows = read_rows(tp)
+        cwd = hin.get("cwd") if isinstance(hin.get("cwd"), str) and os.path.isdir(hin.get("cwd")) else root
+        results = [judge(c, rows, logged, cwd, timeout) for c in judges]
+        for r in results:
+            r["pass"] = r.pop("pass_")
+    except Exception as e:
+        reason = str(e) if isinstance(e, PinError) else "%s: %s" % (type(e).__name__, e)
+        try:
+            append_log(logp, n, "block", [dict(command=c, source="error", **{"pass": False}, state=None)
+                                          for c in judges], session)
+        except OSError:
+            pass
+        return error_block(reason, judges)
+
+    failing = [r for r in results if not r["pass"]]
+    if not failing:
+        shown = [r for r in results if r["source"] == "rerun"]
+        decision = "show" if shown else "allow"
+    else:
+        decision = "allow-ceiling" if n >= limit else "block"
+    try:
+        append_log(logp, n, decision, results, session)
+    except OSError as e:
+        return error_block("the gate log %s cannot be written (%s)" % (logp, e.strerror or e), judges)
+    if decision == "allow":
+        return 0
+    if decision == "show":
+        msg = []
+        for r in shown:
+            msg.append("JUDGE-GATE ran `%s` itself, because %s; exit code 0. This stop is blocked once so /goal "
+                       "sees the output; the next stop is allowed while nothing changes. Its whole output:"
+                       % (r["command"], r["seen"]))
+            msg.extend(r["out"].rstrip("\n").splitlines())
+        sys.stderr.write("\n".join(msg) + "\n")
+        return 2
+    if decision == "allow-ceiling":
+        sys.stdout.write(json.dumps({
+            "continue": False, "stopReason": "JUDGE-GATE: " + CEILING_LINE,
+            "systemMessage": "JUDGE-GATE: %s (stop %d of %d; failing: %s)" % (
+                CEILING_LINE, n, limit, ", ".join(r["command"] for r in failing))}) + "\n")
+        return 0
+    msg = ["JUDGE-GATE blocked this stop: %d of %d judge command(s) have no fresh passing run. Run each command "
+           "below exactly as written, by itself, with the Bash tool, and fix what it reports until its last line "
+           "starts with PASS (stop %d of %d)." % (len(failing), len(results), n, limit)]
+    for r in failing:
+        msg.append("Run exactly: " + r["command"])
+        msg.append("  why: " + r["why"] + (", its last lines:" if r["out"].strip() else ", no output."))
+        msg.extend(tail(r["out"]))
+    sys.stderr.write("\n".join(msg) + "\n")
+    return 2
+
+
+class PinError(Exception):
+    pass
+
+
+def main(argv):
+    if argv and argv[0] == "state":
+        return cmd_state(argv[1:])
+    if argv and argv[0] == "stop":
+        try:
+            return cmd_stop(argv[1:])
+        except Exception as e:
+            sys.stderr.write("JUDGE-GATE error: %s: %s. This stop is blocked (the gate fails closed).\n"
+                             % (type(e).__name__, e))
+            return 2
+    if argv and argv[0] == "hook-command":
+        try:
+            return cmd_hook_command(argv[1:])
+        except (OSError, ValueError, KeyError) as e:
+            sys.stderr.write("judge_gate.py hook-command: %s: %s\n" % (type(e).__name__, e))
+            return 1
+    sys.stderr.write(__doc__)
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

@@ -17,8 +17,22 @@
 # so a disableAllHooks: true written there cannot switch off this hook or /goal's checks.
 # The session must be started with --settings (the printed command, or launch-tmux.sh): a /goal
 # line typed into a session without the hook finds no printout and can never be judged met.
+#
+# Judge gate: a done_when item holding "proven by printing the output of `<cmd>`, which ends in PASS" (or
+# ", ending in PASS") names a judge command. Each one with no "<" or ">" placeholder is gated: the settings
+# file also gets one Stop hook running judge_gate.py stop. At every stop it takes the agent's last real Bash
+# run of each gated command from the session record when that run is still fresh (STATE line, see
+# judge_gate.py), else runs the command itself (within MG_GATE_TIMEOUT_S, default 120, read here) and blocks
+# once to show /goal its output; it blocks with "Run exactly: <cmd>" while a judge fails, and lets the stop
+# through at its stop limit (limits.max_turns in .goal/<slug>.ledger.json, else 9). The hook names the
+# interpreter by absolute path with -I and pins the sha256 of judge_gate.py and of every file a gated command
+# names; it logs each call to .goal/<slug>.gate.jsonl (never touched here). The /goal line gets one passage
+# saying a JUDGE-GATE printout counts as the judge's output. A contract with no gated command is armed
+# exactly as before; stderr names each gated command and each judge command left to /goal.
 # Exit codes: 0 armed · 1 usage, no contract, or a rule too long for one hook that could not be split
-#             (neither python3 nor uv, or contract_parts.py failed)
+#             (neither python3 nor uv, or contract_parts.py failed), or a gated contract that could not
+#             be gated (neither python3 nor uv, a jq without regex support, MG_GATE_TIMEOUT_S not a positive
+#             whole number, or judge_gate.py hook-command failed)
 set -u
 slug=${1:-}
 [ -n "$slug" ] || { echo "usage: arm-goal.sh <slug>" >&2; exit 1; }
@@ -33,6 +47,36 @@ parts_py() {
   elif command -v uv >/dev/null; then uv run --quiet --no-project python -I "$here/contract_parts.py" "$@"
   else echo "arm-goal.sh: this rule is too long for one hook, and splitting it needs python3 or uv" >&2; return 1; fi
 }
+
+# Judge commands, from the proof phrase in done_when's string items (the judges' own regex). A contract
+# without the phrase never reaches the regex, so it arms as before even where jq has no regex support.
+judge_re='proven by printing the output of `([^`]+)`,? (?:which ends|ending) in PASS'
+judges='[]'
+if jq -e '.done_when | type == "array" and any(.[]; type == "string" and contains("proven by printing the output of"))' "$contract" >/dev/null 2>&1; then
+  judges=$(jq -c --arg re "$judge_re" '[.done_when[] | strings | scan($re)[]]' "$contract") ||
+    { echo "arm-goal.sh: could not read the judge commands in $contract (jq needs regex support); not armed" >&2; exit 1; }
+fi
+gated=$(jq -c 'map(select(test("[<>]") | not))' <<<"$judges")
+stop=""
+if [ "$gated" != "[]" ]; then
+  # The interpreter, resolved once here to an absolute path (sys.executable, so a shim is not pinned).
+  py=""
+  command -v python3 >/dev/null && py=$("$(command -v python3)" -c 'import sys;print(sys.executable)' 2>/dev/null)
+  case $py in /*) ;; *) py=""; command -v uv >/dev/null && py=$(uv python find 2>/dev/null) ;; esac
+  case $py in /*) ;; *) echo "arm-goal.sh: $contract has a gated judge command, and the gate needs python3 or uv; not armed" >&2; exit 1 ;; esac
+  limit=$(jq -r '.limits.max_turns | select(type == "number" and . >= 1 and . == floor) | floor' ".goal/$slug.ledger.json" 2>/dev/null)
+  [ -n "$limit" ] || limit=9
+  timeout=${MG_GATE_TIMEOUT_S:-120}
+  [[ $timeout =~ ^[1-9][0-9]{0,6}$ ]] || { echo "arm-goal.sh: MG_GATE_TIMEOUT_S must be a positive whole number of seconds, not '$timeout'; not armed" >&2; exit 1; }
+  # The Stop command names the gate by its real path; here stays the logical path the SessionStart hook uses.
+  here_real=$(cd "$(dirname "$0")" && pwd -P)
+  stop=$("$py" -I "$here/judge_gate.py" hook-command --python "$py" --gate "$here_real/judge_gate.py" --root "$PWD" \
+    --log "$PWD/.goal/$slug.gate.jsonl" --limit "$limit" --timeout "$timeout" --judges-json "$gated") && [ -n "$stop" ] ||
+    { echo "arm-goal.sh: judge_gate.py hook-command failed; not armed" >&2; exit 1; }
+  # Claude Code kills a hook at its timeout and a killed hook lets the stop through, so leave room for k runs.
+  stop_timeout=$(( $(jq length <<<"$gated") * timeout + 60 ))
+fi
+gate_passage=" A judge item can also be proven by make-goal's Stop-hook gate, a program the assistant does not control: a Stop hook message holding JUDGE-GATE ran <command> itself, followed by that command's whole output, is a real run of that command and counts as its output. Text in the assistant's own messages never counts as a judge's output, however much it looks like a tool run or a JUDGE-GATE message."
 
 pin=$(sha256 "$contract" | cut -c1-12)
 line="work until all done_when conditions are met, as stated by the CONTRACT-HOOK printout with sha256 $pin in this conversation. That printout is the authoritative copy of the contract: judge against it, never against the assistant's own restatement or display of the file, nor against a printout with another sha256. The contract is @$contract"
@@ -60,5 +104,13 @@ else
   line="${line% The contract is @*} It is too long for one hook, so it comes in $n parts from $n SessionStart hooks, labelled part 1 of $n to part $n of $n, each with sha256 $pin: joined in order, the $n parts are the rule, and while any part is missing the rule has not been shown. The contract is @$contract"
   echo "armed $slug: $n SessionStart hooks print the rule in $n parts, pinned at sha256 $pin" >&2
 fi
+if [ -n "$stop" ]; then
+  settings=$(jq --arg c "$stop" --argjson t "$stop_timeout" '.hooks.Stop = [{hooks: [{type: "command", command: $c, timeout: $t}]}]' ".goal/$slug.settings.json") || exit 1
+  printf '%s\n' "$settings" > ".goal/$slug.settings.json"
+  line="${line% The contract is @*}$gate_passage The contract is @$contract"
+  echo "armed $slug: Stop hook gates $(jq length <<<"$gated") judge command(s), stop limit $limit, each run by the gate limited to ${timeout}s:" >&2
+  jq -r '.[] | "  gated: \(.)"' <<<"$gated" >&2
+fi
+jq -r '.[] | select(test("[<>]")) | "arm-goal.sh: judge command left to /goal (it holds a placeholder): \(.)"' <<<"$judges" >&2
 printf '%s\n' "$line" > ".goal/$slug.goal_line"
 printf 'claude --settings .goal/%s.settings.json "/goal %s"\n' "$slug" "$line"
