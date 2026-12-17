@@ -83,12 +83,14 @@ The rules for whoever writes a judge the gate runs:
   counts as fresh forever, so a PASS from before a later change would still stand.
 - **`<repo>` is the folder that holds `.goal/`,** never the judge's own folder or the git
   top level above it. A STATE line that names any other folder is an error, and the gate
-  blocks the stop below the stop limit. Every counted run happens in that folder, so
+  blocks the stop below the stop limit; running the judge again cannot clear it, so the
+  user fixes the judge and re-arms. Every counted run happens in that folder, so
   `os.getcwd()` is it.
 - **STATE needs a git repository with at least one commit.** Without one, `state` fails.
   Then the judge prints no STATE line (a note is fine, if it does not start with `STATE `)
-  and goes on with its checks, so its runs count as fresh until there is a commit.
-  `arm-goal.sh` warns at arming when `state` fails in that folder.
+  and goes on with its checks. Those runs stay fresh forever, even after a later commit.
+  `arm-goal.sh` warns at arming when `state` fails in that folder. So commit first, then
+  arm, and the judge prints its STATE line from the first run.
 - **Keep the output short.** Print the failing checks, not every passing one. Claude Code
   shortens Bash output over about 30 KB, and the PASS line can be lost. A block shows only
   the last 12 lines.
@@ -102,16 +104,25 @@ The rules for whoever writes a judge the gate runs:
   run that takes longer, and that run fails.
 - **Name only the judge file, and files the guardrails freeze, in the command.** Arming
   pins the sha256 of every file the command names, and `arm-goal.sh` lists them on stderr.
+  Write the judge before arming: a command that names no file that exists pins nothing,
+  and `arm-goal.sh` warns.
   An edit to a pinned file blocks every stop until the stop limit, and the message says to
   restore it or re-arm (running the judge again cannot clear it). So never name a file the
   loop is meant to change.
+- **After changing a judge, re-arm and start a new session.** The fingerprint leaves out
+  `.goal/`, where judges live, so an edit to a judge does not make its earlier runs stale.
+  A re-arm takes effect only in a new session, which starts with an empty record.
 - **Track the files it reads.** The fingerprint sees an untracked file by name only. Run
   `git add -N` on new files the judge reads, or commit them.
 - **Do not count on freshness for gitignored files.** The fingerprint does not see them at
   all. A judge that reads build output, results or logs rebuilds or checks them itself.
 
 A minimal judge, run from the folder that holds `.goal/`, so `os.getcwd()` is the folder
-its STATE line must name (make-goal writes its own `scripts/` folder into `GATE`):
+its STATE line must name. `GATE` is the absolute path of make-goal's
+`scripts/judge_gate.py`; for the installed skill, that is
+`~/.claude/skills/make-goal/scripts/judge_gate.py` with `~` written out, since Python
+does not expand `~` in that path. make-goal writes it in. A wrong path makes `state` fail,
+so the judge prints no STATE line and its runs stay fresh forever.
 
 ```python
 """judge-auth-size.py: PASS when every file in src/auth is under 200 lines."""
