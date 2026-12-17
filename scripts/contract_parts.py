@@ -2,6 +2,7 @@
 """Split a contract's stopping rule into hook-sized parts. Stdlib only; used by arm-goal.sh and contract-hook.sh.
 usage: contract_parts.py count <contract> <pin> <pointer>       how many parts the rule needs
        contract_parts.py part <contract> <pin> <i> <N> <source> <pointer>   print part i of N
+Exit codes: 0 done · 3 (part) the contract's sha256 does not start with <pin>: nothing printed · other: failed
 
 Claude Code shows a SessionStart hook's stdout whole only up to 10,000 UTF-16 code units (an
 astral-plane emoji counts as 2); one unit over and the model gets a file path and a short preview.
@@ -10,8 +11,11 @@ for one hook is printed by N hooks, each at most BUDGET units: a label naming pa
 its slice of the compact JSON of {done_when, bound}, a newline, and on part N the pointer line.
 The slices, joined in order, are that JSON. Cuts fall between items, or inside one only when it
 does not fit a part; never inside a surrogate pair, and no slice starts with the pointer's text.
+A done_when that is not a list is one piece. The JSON escapes U+007F as jq does, so counts agree.
+`part` hashes and parses the same bytes it read once, so a contract swapped after the hook's own
+check is never printed under the pin.
 """
-import json, sys
+import hashlib, json, sys
 
 BUDGET = 9000                    # most a hook prints, in UTF-16 units (Claude Code's limit is 10,000)
 LONGEST_SOURCE = "startup"       # SessionStart sources: startup, resume, clear, compact
@@ -38,12 +42,17 @@ def label(src, i, n, rel, pin):
             "them, are the authoritative statement of the goal's stopping rule:" % (src, i, n, rel, pin, n))
 
 
-def pieces(contract):
+def dump(v):
+    """Compact JSON, strict (no NaN or Infinity), U+007F escaped as jq -c does (it occurs only inside strings)."""
+    return json.dumps(v, ensure_ascii=False, separators=(",", ":"), allow_nan=False).replace("\x7f", "\\u007f")
+
+
+def pieces(c):
     """The compact JSON of {done_when, bound}, in pieces that end at item boundaries."""
-    with open(contract, encoding="utf-8") as f:
-        c = json.load(f)
-    dump = lambda v: json.dumps(v, ensure_ascii=False, separators=(",", ":"))
-    items = [dump(x) for x in c.get("done_when") or []]
+    dw = c.get("done_when")
+    if not isinstance(dw, list):             # not a list: printed whole, as one piece
+        return ['{"done_when":' + dump(dw) + ",", '"bound":' + dump(c.get("bound")) + "}"]
+    items = [dump(x) for x in dw]
     bound = '],"bound":' + dump(c.get("bound")) + "}"
     if not items:
         return ['{"done_when":[' + bound]
@@ -81,10 +90,10 @@ def split(ps, room):
     return parts
 
 
-def plan(contract, pin, pointer):
-    """The slices, for the fewest parts whose label (longest source, part N of N) still leaves room."""
+def plan(contract, data, pin, pointer):
+    """The slices of the contract's bytes, for the fewest parts whose label (longest source, part N of N) still leaves room."""
     rel = ".goal/" + contract.rsplit("/", 1)[-1]
-    ps, d = pieces(contract), 1
+    ps, d = pieces(json.loads(data.decode("utf-8-sig"))), 1
     while True:
         top = 10 ** d - 1
         room = BUDGET - units(label(LONGEST_SOURCE, top, top, rel, pin)) - 2 - units(pointer) - 1
@@ -97,10 +106,16 @@ def plan(contract, pin, pointer):
 def main(a):
     sys.stdout.reconfigure(encoding="utf-8")
     if a[:1] == ["count"] and len(a) == 4:
-        print(len(plan(a[1], a[2], a[3])[1]))
+        with open(a[1], "rb") as f:
+            data = f.read()
+        print(len(plan(a[1], data, a[2], a[3])[1]))
     elif a[:1] == ["part"] and len(a) == 7:
         contract, pin, i, n, src, pointer = a[1], a[2], int(a[3]), int(a[4]), a[5], a[6]
-        rel, parts = plan(contract, pin, pointer)
+        with open(contract, "rb") as f:
+            data = f.read()                # read once: these bytes are hashed, then parsed
+        if hashlib.sha256(data).hexdigest()[:len(pin)] != pin:
+            return 3
+        rel, parts = plan(contract, data, pin, pointer)
         if len(parts) != n:                # same contract (the pin matched) but another split: re-arm
             if i == 1:
                 sys.stdout.write("CONTRACT-HOOK ALERT (%s) \u2014 %s was armed in %d parts but now splits into %d; "
@@ -115,4 +130,7 @@ def main(a):
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:]))
+    try:
+        sys.exit(main(sys.argv[1:]))
+    except (OSError, ValueError) as e:     # unreadable, not JSON, or a number JSON cannot hold
+        sys.exit("contract_parts.py: cannot split %s: %s" % (sys.argv[2] if len(sys.argv) > 2 else "?", e))

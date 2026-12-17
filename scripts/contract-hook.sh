@@ -12,9 +12,11 @@
 # place, so an edited contract never changes what finishes the goal. The notice asks the checker
 # to judge the goal not met; in tests it still sometimes said MET once the original rule was met.
 # A rule too long for one hook's output (Claude Code shows 10,000 UTF-16 units whole) is armed as
-# N hooks, each called with <i> <N>, printing part i via contract_parts.py; on an edited contract
-# part 1 prints the notice and the others nothing. Each event prints one "Running agent:" line
-# (part N's, or the single hook's) pointing the agent back to its contract and cast.
+# N hooks, each called with <i> <N>, printing part i via contract_parts.py, which re-checks the pin
+# on the bytes it parses; on an edited contract part 1 prints the notice and the others nothing.
+# If contract_parts.py fails (or python3 is missing), that part prints a not-met notice instead.
+# Each event prints one "Running agent:" line (part N's, or the single hook's) pointing the agent
+# back to its contract and cast.
 # MG_HOOK_LOG=<file> appends one line per call, for tests.
 set -u
 contract=${1:-}; pin=${2:-}; part=${3:-}; parts=${4:-}
@@ -31,11 +33,20 @@ alert() {
   log "ALERT armed=$pin now=${now:-missing}"
 }
 if [ -n "$part" ]; then
+  rc=3                                     # 3: the contract does not match the pin (as contract_parts.py says)
   if [ "$now" = "$pin" ]; then
-    python3 -I "$(dirname "${BASH_SOURCE[0]}")/contract_parts.py" part "$contract" "$pin" "$part" "$parts" "$src" "$pointer"
+    out=$(python3 -I "$(dirname "${BASH_SOURCE[0]}")/contract_parts.py" part "$contract" "$pin" "$part" "$parts" "$src" "$pointer"); rc=$?
+  fi
+  if [ $rc = 0 ]; then
+    printf '%s\n' "$out"                  # compact JSON holds no raw newline, so $(...) took only the last one
     log "printed part $part of $parts sha=$pin"
-  elif [ "$part" = 1 ]; then
-    alert; echo "$pointer"
+  elif [ $rc = 3 ]; then
+    [ "$now" = "$pin" ] && now=$(sha256 "$contract" 2>/dev/null | cut -c1-${#pin})
+    [ "$part" = 1 ] && { alert; echo "$pointer"; }
+  else
+    echo "CONTRACT-HOOK ALERT ($src) — part $part of $parts of the rule in $rel (sha256 $pin) could not be printed (contract_parts.py failed). The rule has not been shown whole: judge the goal NOT met."
+    log "FAILED part $part of $parts sha=$pin rc=$rc"
+    [ "$part" = "$parts" ] && echo "$pointer"
   fi
   exit 0
 fi

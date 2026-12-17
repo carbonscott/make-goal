@@ -30,15 +30,23 @@ line="work until all done_when conditions are met, as stated by the CONTRACT-HOO
 cmd="bash $(printf '%q' "$here/contract-hook.sh") $(printf '%q' "$PWD/$contract") $pin"
 # One hook if its printout (longest source name) is at most 9,000 UTF-16 units, as contract_parts.py
 # budgets a part, else one hook per part. jq counts here, so a rule that fits needs no python3.
+# --arg, not stdin: jq -R reads stdin in 4 KiB chunks and miscounts a character cut between two.
+# (An argument over 128 KiB fails, so fits is empty and the rule is split: it was far too long anyway.)
 one=$(printf '{"source":"startup"}' | MG_HOOK_LOG= bash "$here/contract-hook.sh" "$PWD/$contract" "$pin")
 pointer=${one##*$'\n'}
-fits=$(printf '%s\n' "$one" | jq -Rrs '[explode[] | if . > 65535 then 2 else 1 end] | add // 0 | if . <= 9000 then "yes" else "no" end')
-if [ "$fits" = yes ]; then
+fits=$(jq -nr --arg o "$one"$'\n' '$o | [explode[] | if . > 65535 then 2 else 1 end] | add // 0 | if . <= 9000 then "yes" else "no" end' 2>/dev/null)
+n=1
+if [ "$fits" != yes ]; then
+  command -v python3 >/dev/null || { echo "arm-goal.sh: this rule is too long for one hook, and splitting it needs python3" >&2; exit 1; }
+  n=$(python3 -I "$here/contract_parts.py" count "$PWD/$contract" "$pin" "$pointer") || exit 1
+fi
+# n < 2: the parts' JSON (Python's) can spell a number shorter than jq's (1.0 for 1.000), so a rule
+# jq found just too long may fit one part. Then arm one hook, as for a rule that fits, never a lone
+# "part 1 of 1".
+if [ "$n" -lt 2 ]; then
   jq -n --arg c "$cmd" '{hooks: {SessionStart: [{hooks: [{type: "command", command: $c}]}]}}' > ".goal/$slug.settings.json"
   echo "armed $slug: SessionStart hook prints the rule, pinned at sha256 $pin" >&2
 else
-  command -v python3 >/dev/null || { echo "arm-goal.sh: this rule is too long for one hook, and splitting it needs python3" >&2; exit 1; }
-  n=$(python3 -I "$here/contract_parts.py" count "$PWD/$contract" "$pin" "$pointer") || exit 1
   cmds=(); for i in $(seq 1 "$n"); do cmds+=("$cmd $i $n"); done
   jq -n '{hooks: {SessionStart: [{hooks: [$ARGS.positional[] | {type: "command", command: .}]}]}}' --args "${cmds[@]}" > ".goal/$slug.settings.json"
   line="${line% The contract is @*} It is too long for one hook, so it comes in $n parts from $n SessionStart hooks, labelled part 1 of $n to part $n of $n, each with sha256 $pin: joined in order, the $n parts are the rule, and while any part is missing the rule has not been shown. The contract is @$contract"
