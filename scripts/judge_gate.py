@@ -11,26 +11,34 @@ state         prints "STATE <realpath of repo> <hex>", the fingerprint a judge p
 hook-command  prints the Stop hook command arm-goal.sh writes: P -I -c BOOT G <sha256 of G> stop ... || exit 2.
               BOOT reads G once, runs it only if its sha256 is the one pinned at arming; every file a judge
               command names is pinned too (--pin). Any failure (missing interpreter, crash) exits 2: a block.
-stop          what the Stop hook runs, hook input JSON on stdin. Per judge command, in order:
+stop          what the Stop hook runs, hook input JSON on stdin. A run of a judge is a run in the armed folder
+              (--root). Per judge command, in order:
               record  the LAST main-thread (not isSidechain) assistant tool_use named Bash whose command is
-                      exactly CMD, with its tool_result. Fresh (its output's first line starting "STATE " is
-                      "STATE <repo> <hex>" with hex == fingerprint of repo now; no STATE line is fresh): it
-                      passes iff not is_error and its last non-empty line starts "PASS"; not run again.
+                      exactly CMD, among rows with no top-level "cwd" or one whose realpath is --root's (a row
+                      run from another folder is another program: skipped), with its tool_result. Fresh (its
+                      output's first line starting "STATE " is "STATE <repo> <hex>" with hex == fingerprint of
+                      repo now; no STATE line is fresh): it passes iff not is_error and its last non-empty line
+                      starts "PASS"; not run again.
                       (No finished run of a command: the record is read once more after 0.5 s.)
               log     else, this session's latest gate run of CMD that passed and was shown: passes while its
                       STATE line is still fresh; not run again.
-              rerun   else the gate runs CMD itself via /bin/sh in the hook input's cwd, a leading python3 or
-                      python replaced by this interpreter with -I, in its own process group, killed after
-                      --timeout seconds (source "timeout"); passes iff exit 0 and last line starts "PASS".
+              rerun   else the gate runs CMD itself via /bin/sh in --root (never the hook input's cwd), a
+                      leading python3 or python replaced by this interpreter with -I, in its own process group,
+                      killed after --timeout seconds (source "timeout"); passes iff exit 0 and last line starts
+                      "PASS".
               allow (exit 0, prints nothing) when all pass and none by rerun; show (exit 2, stderr starts
               "JUDGE-GATE ran `CMD` itself" then its whole output, verbatim) when all pass and at least one
-              by rerun, at any n; block (exit 2, stderr starts "JUDGE-GATE", one "Run exactly: CMD" line per
-              failing command, never for a passing one) otherwise.
-              At call n >= --limit a judge's failing verdict lets the stop through instead (allow-ceiling:
-              exit 0, stdout {"continue": false, "stopReason"/"systemMessage": CEILING}); errors (input not
-              JSON, record unreadable, a pinned file changed, any exception) block at every n. n = 1 + this
-              session's earlier lines in --log; each call appends {n, decision, judges: [{command, source,
-              pass, state}], session, time} (input that is not JSON is not logged). Writes only --log.
+              by rerun; block (exit 2, stderr starts "JUDGE-GATE", one "Run exactly: CMD" line per failing
+              command, never for a passing one) otherwise. Errors (a pinned file changed, no or unreadable
+              transcript_path, an exception while deciding, the log unwritable) block too, naming every CMD.
+              At call n >= --limit: a block, from a judge's verdict or from an error, lets the stop through
+              instead (allow-ceiling: exit 0, nothing on stderr, stdout {"continue": false, "stopReason":
+              "JUDGE-GATE: " CEILING, "systemMessage": the same with the stop count and what failed}); a show
+              blocks only if this session has no earlier show, else the stop is allowed (logged "allow",
+              source "rerun"). Input that is not JSON always blocks and is not logged; a gate file that
+              changed since arming always blocks (BOOT). n = 1 + this session's earlier lines in --log; each
+              call appends {n, decision, judges: [{command, source, pass, state}], session, time}.
+              Writes only --log.
 """
 import hashlib, json, os, re, shlex, signal, subprocess, sys, time
 
@@ -202,12 +210,19 @@ def blocks(r, kind):
     return [b for b in c if isinstance(b, dict) and b.get("type") == kind] if isinstance(c, list) else []
 
 
-def record(rows, cmd):
-    """(output, is_error) of the last main-thread Bash tool_use whose command is exactly cmd, or None when
-    there is none or it has no tool_result yet."""
+def same_folder(r, root):
+    """A row with no top-level cwd counts as run in root; one with a cwd counts only if it is root."""
+    cwd = r.get("cwd")
+    return not isinstance(cwd, str) or not cwd or os.path.realpath(cwd) == os.path.realpath(root)
+
+
+def record(rows, cmd, root):
+    """(output, is_error) of the last main-thread Bash tool_use whose command is exactly cmd and that ran in
+    root, or None when there is none or it has no tool_result yet. Only type "assistant" rows hold a run:
+    Claude Code also writes rows (api-request-blob) that repeat a tool_use after its result."""
     last = None
     for k, r in enumerate(rows):
-        if r.get("type") == "assistant":
+        if r.get("type") == "assistant" and same_folder(r, root):
             for b in blocks(r, "tool_use"):
                 inp = b.get("input")
                 if b.get("name") == "Bash" and isinstance(inp, dict) and inp.get("command") == cmd:
@@ -251,8 +266,8 @@ def from_log(lines, cmd):
 
 
 def rerun(cmd, cwd, timeout):
-    """Run cmd as the gate: /bin/sh in cwd, a leading python3/python made this interpreter with -I, its own
-    process group, killed at the timeout. Returns (output, exit code or None on timeout)."""
+    """Run cmd as the gate: /bin/sh in cwd (the armed folder), a leading python3/python made this interpreter
+    with -I, its own process group, killed at the timeout. Returns (output, exit code or None on timeout)."""
     exe = sys.executable
     if not exe or not os.path.isabs(exe):
         raise RuntimeError("the gate's interpreter has no absolute path (%r)" % exe)
@@ -285,6 +300,26 @@ def run_exactly(judges):
     return ["Run exactly: " + c for c in judges]
 
 
+def ceiling(n, limit, what):
+    sys.stdout.write(json.dumps({
+        "continue": False, "stopReason": "JUDGE-GATE: " + CEILING_LINE,
+        "systemMessage": "JUDGE-GATE: %s (stop %d of %d; %s)" % (CEILING_LINE, n, limit, what)}) + "\n")
+    return 0
+
+
+def error_exit(reason, judges, logp, n, limit, session):
+    """An error once the input parsed: block below the limit, allow-ceiling at it; logged (best effort)."""
+    decision = "allow-ceiling" if n >= limit else "block"
+    try:
+        append_log(logp, n, decision, [dict(command=c, source="error", state=None, **{"pass": False})
+                                       for c in judges], session)
+    except OSError:
+        pass
+    if decision == "allow-ceiling":
+        return ceiling(n, limit, "error: %s; not settled: %s" % (reason, ", ".join(judges)))
+    return error_block(reason, judges)
+
+
 def error_block(reason, judges):
     sys.stderr.write("\n".join(["JUDGE-GATE error: %s. This stop is blocked (the gate fails closed). Run each "
                                 "command below exactly as written, by itself, with the Bash tool:" % reason]
@@ -301,9 +336,9 @@ def append_log(path, n, decision, results, session):
         f.write(json.dumps(line) + "\n")
 
 
-def judge(cmd, rows, logged, cwd, timeout):
-    """Settle one judge command: record, else log, else rerun."""
-    rec = record(rows, cmd)
+def judge(cmd, rows, logged, root, timeout):
+    """Settle one judge command: record, else log, else rerun (in root)."""
+    rec = record(rows, cmd, root)
     if rec is not None:
         out, is_error = rec
         st = state_line(out)
@@ -317,7 +352,7 @@ def judge(cmd, rows, logged, cwd, timeout):
         return dict(command=cmd, source="log", pass_=True, state=st, out="", why="")
     seen = "your last run of it is stale (the repo changed since)" if rec is not None else \
         "this session holds no finished run of it"
-    out, rc = rerun(cmd, cwd, timeout)
+    out, rc = rerun(cmd, root, timeout)
     if rc is None:
         return dict(command=cmd, source="timeout", pass_=False, state=state_line(out), out=out,
                     why="%s, so the gate ran it itself, and it did not finish within %d s (MG_GATE_TIMEOUT_S); "
@@ -359,32 +394,30 @@ def cmd_stop(argv):
             rows = read_rows(tp)
         except OSError as e:
             raise RuntimeError("the session record %s cannot be read (%s)" % (tp, e.strerror or e))
-        if any(record(rows, c) is None for c in judges):
+        if any(record(rows, c, root) is None for c in judges):
             time.sleep(0.5)                  # a tool_result just written may not be on disk yet: read once more
             rows = read_rows(tp)
-        cwd = hin.get("cwd") if isinstance(hin.get("cwd"), str) and os.path.isdir(hin.get("cwd")) else root
-        results = [judge(c, rows, logged, cwd, timeout) for c in judges]
+        results = [judge(c, rows, logged, root, timeout) for c in judges]
         for r in results:
             r["pass"] = r.pop("pass_")
     except Exception as e:
         reason = str(e) if isinstance(e, PinError) else "%s: %s" % (type(e).__name__, e)
-        try:
-            append_log(logp, n, "block", [dict(command=c, source="error", **{"pass": False}, state=None)
-                                          for c in judges], session)
-        except OSError:
-            pass
-        return error_block(reason, judges)
+        return error_exit(reason, judges, logp, n, limit, session)
 
     failing = [r for r in results if not r["pass"]]
     if not failing:
         shown = [r for r in results if r["source"] == "rerun"]
         decision = "show" if shown else "allow"
+        # At the limit a show blocks once per session: a judge whose own run changes the repo is never fresh.
+        if shown and n >= limit and any(l.get("decision") == "show" for l in logged):
+            decision = "allow"
     else:
         decision = "allow-ceiling" if n >= limit else "block"
     try:
         append_log(logp, n, decision, results, session)
     except OSError as e:
-        return error_block("the gate log %s cannot be written (%s)" % (logp, e.strerror or e), judges)
+        return error_exit("the gate log %s cannot be written (%s)" % (logp, e.strerror or e), judges, logp, n,
+                          limit, session)
     if decision == "allow":
         return 0
     if decision == "show":
@@ -397,11 +430,7 @@ def cmd_stop(argv):
         sys.stderr.write("\n".join(msg) + "\n")
         return 2
     if decision == "allow-ceiling":
-        sys.stdout.write(json.dumps({
-            "continue": False, "stopReason": "JUDGE-GATE: " + CEILING_LINE,
-            "systemMessage": "JUDGE-GATE: %s (stop %d of %d; failing: %s)" % (
-                CEILING_LINE, n, limit, ", ".join(r["command"] for r in failing))}) + "\n")
-        return 0
+        return ceiling(n, limit, "failing: " + ", ".join(r["command"] for r in failing))
     msg = ["JUDGE-GATE blocked this stop: %d of %d judge command(s) have no fresh passing run. Run each command "
            "below exactly as written, by itself, with the Bash tool, and fix what it reports until its last line "
            "starts with PASS (stop %d of %d)." % (len(failing), len(results), n, limit)]

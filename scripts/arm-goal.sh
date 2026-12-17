@@ -21,12 +21,13 @@
 # Judge gate: a done_when item holding "proven by printing the output of `<cmd>`, which ends in PASS" (or
 # ", ending in PASS") names a judge command. Each one with no "<" or ">" placeholder is gated: the settings
 # file also gets one Stop hook running judge_gate.py stop. At every stop it takes the agent's last real Bash
-# run of each gated command from the session record when that run is still fresh (STATE line, see
-# judge_gate.py), else runs the command itself (within MG_GATE_TIMEOUT_S, default 120, read here) and blocks
-# once to show /goal its output; it blocks with "Run exactly: <cmd>" while a judge fails, and lets the stop
-# through at its stop limit (limits.max_turns in .goal/<slug>.ledger.json, else 9). The hook names the
-# interpreter by absolute path with -I and pins the sha256 of judge_gate.py and of every file a gated command
-# names; it logs each call to .goal/<slug>.gate.jsonl (never touched here). The /goal line gets one passage
+# run of each gated command in this folder from the session record when that run is still fresh (STATE line,
+# see judge_gate.py), else runs the command itself in this folder (within MG_GATE_TIMEOUT_S, default 120, read
+# here) and blocks once to show /goal its output; it blocks with "Run exactly: <cmd>" while a judge fails or
+# the gate hits an error, and lets the stop through at its stop limit (limits.max_turns in
+# .goal/<slug>.ledger.json, else 9). The hook names the interpreter by absolute path with -I and pins the
+# sha256 of judge_gate.py and of every file a gated command names; it logs each call to
+# .goal/<slug>.gate.jsonl (never touched here). The /goal line gets one passage
 # saying a JUDGE-GATE printout counts as the judge's output. A contract with no gated command is armed
 # exactly as before; stderr names each gated command and each judge command left to /goal.
 # Exit codes: 0 armed · 1 usage, no contract, or a rule too long for one hook that could not be split
