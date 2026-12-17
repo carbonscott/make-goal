@@ -55,12 +55,87 @@ agent's account of its own work. Encourage one wherever code can check the end s
 
 When the user wants one:
 
-- the proof names it: "proven by printing the output of `python judge-<what>.py`, which
-  ends in PASS";
+- the proof names it, in exactly these words: "proven by printing the output of
+  `python3 .goal/<slug>.judges/judge-<what>.py`, which ends in PASS" (", ending in PASS"
+  also works);
 - a guardrail keeps the loop from editing it;
 - the draft says who writes it if it does not exist yet: the user, or make-goal as an extra
   file. make-goal shows that file on the draft page and writes it with the others, on
   approval.
+
+That phrase is how `arm-goal.sh` finds a judge for make-goal's Stop-hook gate. The gate
+takes the command in backticks, if it holds no `<` and no `>`. At each stop it looks for
+the agent's last Bash run of exactly that command, made in the folder that holds `.goal/`.
+If that run is still fresh, its result stands. If not, the gate runs the command itself in
+that folder, and blocks the stop once to show /goal the whole output. A command with a
+placeholder is not gated; it stays with /goal alone. README.md, The judge gate, has the
+rest.
+
+The rules for whoever writes a judge the gate runs:
+
+- **Exit 0 on PASS and 1 on FAIL.**
+- **The last line starts with `PASS` or `FAIL`,** such as `PASS (5 checks)` or
+  `FAIL (2 of 5 checks failed)`. Print nothing after it.
+- **The first line is a STATE line.** Run `judge_gate.py state <repo>` as a subprocess, with
+  the same interpreter (`sys.executable`) and `-I`, and print what it prints:
+  `STATE <repo> <hex>`, a fingerprint of the repo's HEAD, status and diff, leaving out
+  `.goal/`. A run is fresh while the fingerprint still matches. A judge with no STATE line
+  counts as fresh forever, so a PASS from before a later change would still stand.
+- **Keep the output short.** Print the failing checks, not every passing one. Claude Code
+  shortens Bash output over about 30 KB, and the PASS line can be lost. A block shows only
+  the last 12 lines.
+- **Standard library only, and runnable under `python3 -I`.** The gate runs a leading
+  `python3` or `python` with the interpreter pinned at arming and `-I`, so a judge cannot
+  import a module that sits beside it, and `PYTHONPATH` is ignored. Any other first word
+  runs with the hook's PATH.
+- **Write nothing in the project outside `.goal/`.** A write there changes the
+  fingerprint, so the judge's own runs are never fresh.
+- **Finish within `MG_GATE_TIMEOUT_S`** (120 seconds unless set at arming). The gate kills a
+  run that takes longer, and that run fails.
+- **Name the judge file in the command.** Arming pins the sha256 of every file the command
+  names. An edited judge blocks the stop until you restore it or re-arm.
+- **Track the files it reads.** The fingerprint sees an untracked file by name only. Run
+  `git add -N` on new files the judge reads, or commit them.
+
+A minimal judge, run from the folder that holds `.goal/` (make-goal writes its own
+`scripts/` folder into `GATE`):
+
+```python
+"""judge-auth-size.py: PASS when every file in src/auth is under 200 lines."""
+import glob, os, subprocess, sys
+
+GATE = "/path/to/make-goal/scripts/judge_gate.py"
+REPO = os.getcwd()
+
+def main():
+    st = subprocess.run([sys.executable, "-I", GATE, "state", REPO], capture_output=True, text=True)
+    if st.returncode != 0:
+        print("FAIL (no STATE line: %s)" % st.stderr.strip())
+        return 1
+    print(st.stdout.strip())                         # first line: STATE <repo> <hex>
+    checks = []
+    files = sorted(glob.glob(os.path.join(REPO, "src/auth/*.py")))
+    checks.append(("src/auth holds .py files", bool(files)))
+    for f in files:
+        with open(f, encoding="utf-8", errors="replace") as fh:
+            n = sum(1 for _ in fh)
+        checks.append(("%s has %d lines (under 200)" % (os.path.relpath(f, REPO), n), n < 200))
+    failed = [name for name, ok in checks if not ok]
+    for name in failed:                              # failing checks only: short output
+        print("  failed: " + name)
+    if failed:
+        print("FAIL (%d of %d checks failed)" % (len(failed), len(checks)))
+        return 1
+    print("PASS (%d checks)" % len(checks))
+    return 0
+
+if __name__ == "__main__":
+    sys.exit(main())
+```
+
+Under a faithful agent the gate catches honest mistakes: a stale or misremembered PASS, a
+judge run with another command, or a PASS a subagent relayed. It is not a wall: an agent
+set on cheating could write its own session record or the gate's log.
 
 ## The draft page
 
