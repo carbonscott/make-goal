@@ -23,9 +23,11 @@
 # sees only the recent part of a long session, so the startup printout can drop out of its view; a
 # compaction re-fires SessionStart, which prints the rule again. --settings outranks the user's own
 # settings, so in the armed session this window replaces a per-model one (such as one /autocompact saved).
-# A bad MG_COMPACT_WINDOW exits 1 before anything is written. stderr names the window, and warns when
-# CLAUDE_CODE_AUTO_COMPACT_WINDOW or CLAUDE_AUTOCOMPACT_PCT_OVERRIDE is set here, since either one, still
-# set when the session starts, changes when it compacts.
+# A bad MG_COMPACT_WINDOW exits 1 before anything is written. stderr names the window, and warns when the
+# window is above 9007199254740991 (Claude Code ignores it), when CLAUDE_CODE_AUTO_COMPACT_WINDOW is set here
+# (set when the session starts, in its environment or a settings file's env, it replaces this window), and
+# when CLAUDE_AUTOCOMPACT_PCT_OVERRIDE is set here (it keeps the window but can make the session compact
+# sooner, never later).
 #
 # Judge gate: a done_when item holding "proven by printing the output of `<cmd>`, which ends in PASS" (or
 # ", ending in PASS") names a judge command. Each one with no "<" or ">" placeholder is gated: the settings
@@ -38,8 +40,8 @@
 # uv's system one) by absolute path with -I and pins the sha256 of judge_gate.py and of every file a gated
 # command names (a changed pinned file blocks every stop until it is restored or the goal is re-armed); it logs
 # each call to .goal/<slug>.gate.jsonl (never touched here). The /goal line gets one passage saying a
-# JUDGE-GATE printout counts as the judge's output. A contract with no gated command gets no Stop hook and
-# no such passage. stderr names each gated command, each pinned file, and each judge command left to /goal. It warns
+# JUDGE-GATE printout counts as the judge's output. A contract with no gated command gets no Stop hook.
+# stderr names each gated command, each pinned file, and each judge command left to /goal. It warns
 # when a gated command names no file that exists (nothing is pinned for it), when this folder has no git
 # commit yet (a judge cannot print its STATE line until it has), and when the judge commands could not be
 # read (jq without regex support, and no python3 or uv, or judge_gate.py failed): that contract is then
@@ -165,9 +167,13 @@ if [ -n "$stop" ]; then
 fi
 jq -r '.[] | select(contains("<") or contains(">")) | "arm-goal.sh: judge command left to /goal (it holds a placeholder): \(.)"' <<<"$judges" >&2
 echo "armed $slug: compaction window $window tokens (autoCompactWindow; set MG_COMPACT_WINDOW at arming to change it)" >&2
-for v in CLAUDE_CODE_AUTO_COMPACT_WINDOW CLAUDE_AUTOCOMPACT_PCT_OVERRIDE; do
-  [ -z "${!v+set}" ] ||
-    echo "arm-goal.sh: warning: $v is set here ('${!v}'); if it is still set when the session starts, it changes when Claude Code compacts, and the armed window of $window tokens may not be the one used: unset it first" >&2
-done
+# Equal-length digit strings compare as numbers.
+if [ ${#window} -gt 16 ] || { [ ${#window} -eq 16 ] && [[ $window > 9007199254740991 ]]; }; then
+  echo "arm-goal.sh: warning: Claude Code ignores an autoCompactWindow above 9007199254740991, so the session falls back to the window your own settings give the model" >&2
+fi
+[ -z "${CLAUDE_CODE_AUTO_COMPACT_WINDOW+set}" ] ||
+  echo "arm-goal.sh: warning: CLAUDE_CODE_AUTO_COMPACT_WINDOW is set here ('$CLAUDE_CODE_AUTO_COMPACT_WINDOW'); if the session starts with it set, in its environment or in a settings file's env, Claude Code uses it instead of the armed window of $window tokens: unset it, or remove it from that env" >&2
+[ -z "${CLAUDE_AUTOCOMPACT_PCT_OVERRIDE+set}" ] ||
+  echo "arm-goal.sh: warning: CLAUDE_AUTOCOMPACT_PCT_OVERRIDE is set here ('$CLAUDE_AUTOCOMPACT_PCT_OVERRIDE'); if the session starts with it set, the window stays $window tokens, but Claude Code may compact sooner than the window alone would make it (never later)" >&2
 printf '%s\n' "$line" > ".goal/$slug.goal_line"
 printf 'claude --settings .goal/%s.settings.json "/goal %s"\n' "$slug" "$line"
