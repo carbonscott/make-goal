@@ -169,10 +169,10 @@ jq -r '.[] | select(contains("<") or contains(">")) | "arm-goal.sh: judge comman
 echo "armed $slug: compaction window $window tokens (autoCompactWindow; set MG_COMPACT_WINDOW at arming to change it)" >&2
 # Equal-length digit strings compare as numbers.
 if [ ${#window} -gt 16 ] || { [ ${#window} -eq 16 ] && [[ $window > 9007199254740991 ]]; }; then
-  echo "arm-goal.sh: warning: Claude Code ignores an autoCompactWindow above 9007199254740991, so the session falls back to the window your own settings give the model" >&2
+  echo "arm-goal.sh: warning: Claude Code ignores an autoCompactWindow above 9007199254740991, so the session gets the window it would have had without this one" >&2
 fi
 [ -z "${CLAUDE_CODE_AUTO_COMPACT_WINDOW+set}" ] ||
-  echo "arm-goal.sh: warning: CLAUDE_CODE_AUTO_COMPACT_WINDOW is set here ('$CLAUDE_CODE_AUTO_COMPACT_WINDOW'); if the session starts with it set, in its environment or in a settings file's env, Claude Code uses it instead of the armed window of $window tokens: unset it, or remove it from that env" >&2
+  echo "arm-goal.sh: warning: CLAUDE_CODE_AUTO_COMPACT_WINDOW is set here ('$CLAUDE_CODE_AUTO_COMPACT_WINDOW'); if the session starts with it set to a usable size, in its environment or in a settings file's env, Claude Code uses it instead of the armed window of $window tokens: unset it, or remove it from that env" >&2
 [ -z "${CLAUDE_AUTOCOMPACT_PCT_OVERRIDE+set}" ] ||
   echo "arm-goal.sh: warning: CLAUDE_AUTOCOMPACT_PCT_OVERRIDE is set here ('$CLAUDE_AUTOCOMPACT_PCT_OVERRIDE'); if the session starts with it set, the window stays $window tokens, but Claude Code may compact sooner than the window alone would make it (never later)" >&2
 printf '%s\n' "$line" > ".goal/$slug.goal_line"
