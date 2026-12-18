@@ -18,6 +18,15 @@
 # The session must be started with --settings (the printed command, or launch-tmux.sh): a /goal
 # line typed into a session without the hook finds no printout and can never be judged met.
 #
+# Compaction window: the settings file also sets a top-level autoCompactWindow, 400000 tokens unless
+# MG_COMPACT_WINDOW (read here, at arming) gives another whole number of at least 100000. The /goal checker
+# sees only the recent part of a long session, so the startup printout can drop out of its view; a
+# compaction re-fires SessionStart, which prints the rule again. --settings outranks the user's own
+# settings, so in the armed session this window replaces a per-model one (such as one /autocompact saved).
+# A bad MG_COMPACT_WINDOW exits 1 before anything is written. stderr names the window, and warns when
+# CLAUDE_CODE_AUTO_COMPACT_WINDOW or CLAUDE_AUTOCOMPACT_PCT_OVERRIDE is set here, since either one, still
+# set when the session starts, changes when it compacts.
+#
 # Judge gate: a done_when item holding "proven by printing the output of `<cmd>`, which ends in PASS" (or
 # ", ending in PASS") names a judge command. Each one with no "<" or ">" placeholder is gated: the settings
 # file also gets one Stop hook running judge_gate.py stop. At every stop it takes the agent's last real Bash
@@ -29,13 +38,14 @@
 # uv's system one) by absolute path with -I and pins the sha256 of judge_gate.py and of every file a gated
 # command names (a changed pinned file blocks every stop until it is restored or the goal is re-armed); it logs
 # each call to .goal/<slug>.gate.jsonl (never touched here). The /goal line gets one passage saying a
-# JUDGE-GATE printout counts as the judge's output. A contract with no gated command is armed exactly as
-# before. stderr names each gated command, each pinned file, and each judge command left to /goal. It warns
+# JUDGE-GATE printout counts as the judge's output. A contract with no gated command gets no Stop hook and
+# no such passage. stderr names each gated command, each pinned file, and each judge command left to /goal. It warns
 # when a gated command names no file that exists (nothing is pinned for it), when this folder has no git
 # commit yet (a judge cannot print its STATE line until it has), and when the judge commands could not be
 # read (jq without regex support, and no python3 or uv, or judge_gate.py failed): that contract is then
 # armed as before, without the gate.
-# Exit codes: 0 armed · 1 usage, no contract, or a rule too long for one hook that could not be split
+# Exit codes: 0 armed · 1 usage, no contract, MG_COMPACT_WINDOW not a whole number of at least 100000,
+#             or a rule too long for one hook that could not be split
 #             (neither python3 nor uv, or contract_parts.py failed), or a gated contract that could not
 #             be gated (neither python3 nor uv, MG_GATE_TIMEOUT_S not a positive whole number, or
 #             judge_gate.py hook-command failed)
@@ -45,6 +55,13 @@ slug=${1:-}
 contract=".goal/$slug.json"
 [ -f "$contract" ] || { echo "no $contract in $PWD" >&2; exit 1; }
 jq -e '.done_when | length > 0' "$contract" >/dev/null 2>&1 || { echo "$contract has no done_when items" >&2; exit 1; }
+# The compaction window, checked before anything is written. Set but empty counts as a bad value.
+window=400000
+if [ -n "${MG_COMPACT_WINDOW+set}" ]; then
+  [[ $MG_COMPACT_WINDOW =~ ^0*([1-9][0-9]{5,})$ ]] ||
+    { echo "arm-goal.sh: MG_COMPACT_WINDOW must be a whole number of tokens, at least 100000, not '$MG_COMPACT_WINDOW'; not armed" >&2; exit 1; }
+  window=${BASH_REMATCH[1]}
+fi
 here=$(cd "$(dirname "$0")" && pwd)
 sha256() { if command -v sha256sum >/dev/null; then sha256sum "$@"; else shasum -a 256 "$@"; fi; }
 # contract_parts.py runs under python3, or under uv when there is no python3.
@@ -127,11 +144,11 @@ if [ "$fits" != yes ]; then
   [ "$n" -ge 2 ] 2>/dev/null || { echo "arm-goal.sh: contract_parts.py split this rule into '$n' parts, not 2 or more; not armed" >&2; exit 1; }
 fi
 if [ "$fits" = yes ]; then
-  jq -n --arg c "$cmd" '{disableAllHooks: false, hooks: {SessionStart: [{hooks: [{type: "command", command: $c}]}]}}' > ".goal/$slug.settings.json"
+  jq -n --arg c "$cmd" --argjson w "$window" '{disableAllHooks: false, hooks: {SessionStart: [{hooks: [{type: "command", command: $c}]}]}, autoCompactWindow: $w}' > ".goal/$slug.settings.json"
   echo "armed $slug: SessionStart hook prints the rule, pinned at sha256 $pin" >&2
 else
   cmds=(); for i in $(seq 1 "$n"); do cmds+=("$cmd $i $n"); done
-  jq -n '{disableAllHooks: false, hooks: {SessionStart: [{hooks: [$ARGS.positional[] | {type: "command", command: .}]}]}}' --args "${cmds[@]}" > ".goal/$slug.settings.json"
+  jq -n --argjson w "$window" '{disableAllHooks: false, hooks: {SessionStart: [{hooks: [$ARGS.positional[] | {type: "command", command: .}]}]}, autoCompactWindow: $w}' --args "${cmds[@]}" > ".goal/$slug.settings.json"
   line="${line% The contract is @*} It is too long for one hook, so it comes in $n parts from $n SessionStart hooks, labelled part 1 of $n to part $n of $n, each with sha256 $pin: joined in order, the $n parts are the rule, and while any part is missing the rule has not been shown. The contract is @$contract"
   echo "armed $slug: $n SessionStart hooks print the rule in $n parts, pinned at sha256 $pin" >&2
 fi
@@ -146,5 +163,10 @@ if [ -n "$stop" ]; then
   [ -z "${no_state:-}" ] || echo "$no_state" >&2
 fi
 jq -r '.[] | select(contains("<") or contains(">")) | "arm-goal.sh: judge command left to /goal (it holds a placeholder): \(.)"' <<<"$judges" >&2
+echo "armed $slug: compaction window $window tokens (autoCompactWindow; set MG_COMPACT_WINDOW at arming to change it)" >&2
+for v in CLAUDE_CODE_AUTO_COMPACT_WINDOW CLAUDE_AUTOCOMPACT_PCT_OVERRIDE; do
+  [ -z "${!v+set}" ] ||
+    echo "arm-goal.sh: warning: $v is set here ('${!v}'); if it is still set when the session starts, it changes when Claude Code compacts, and the armed window of $window tokens may not be the one used: unset it first" >&2
+done
 printf '%s\n' "$line" > ".goal/$slug.goal_line"
 printf 'claude --settings .goal/%s.settings.json "/goal %s"\n' "$slug" "$line"
