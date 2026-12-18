@@ -56,9 +56,10 @@ contract=".goal/$slug.json"
 [ -f "$contract" ] || { echo "no $contract in $PWD" >&2; exit 1; }
 jq -e '.done_when | length > 0' "$contract" >/dev/null 2>&1 || { echo "$contract has no done_when items" >&2; exit 1; }
 # The compaction window, checked before anything is written. Set but empty counts as a bad value.
+# The digits are listed, not ranged: in a UTF-8 locale [0-9] also matches digits from other scripts.
 window=400000
 if [ -n "${MG_COMPACT_WINDOW+set}" ]; then
-  [[ $MG_COMPACT_WINDOW =~ ^0*([1-9][0-9]{5,})$ ]] ||
+  [[ $MG_COMPACT_WINDOW =~ ^0*([123456789][0123456789]{5,})$ ]] ||
     { echo "arm-goal.sh: MG_COMPACT_WINDOW must be a whole number of tokens, at least 100000, not '$MG_COMPACT_WINDOW'; not armed" >&2; exit 1; }
   window=${BASH_REMATCH[1]}
 fi
