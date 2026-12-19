@@ -18,7 +18,16 @@
 # The session must be started with --settings (the printed command, or launch-tmux.sh): a /goal
 # line typed into a session without the hook finds no printout and can never be judged met.
 #
-# Compaction window: the settings file also sets a top-level autoCompactWindow, 400000 tokens unless
+# Stop modes, from the contract's shape: a "timebox" object -> timebox; else every done_when item names a
+# gated judge (see Judge gate) -> gate-only; else /goal, as described here. gate-only and timebox run without
+# /goal: they write .goal/<slug>.start_line (the first message; a stale goal_line is deleted, and /goal mode
+# deletes a stale start_line) and print claude --settings ... "<start line>". gate-only passes --mode gate-only
+# to the gate. timebox arms no Stop hook (judge phrases are ignored), needs timebox.deadline and .target_by
+# (UTC, YYYY-MM-DDTHH:MM:SSZ, target_by not after the deadline; a past deadline only warns) and a non-empty
+# .deliverable, and must fit one hook. launch-tmux.sh starts the watchdog beside either.
+#
+# Compaction window: the settings file also sets a top-level autoCompactWindow, 400000 tokens (1000000 in
+# gate-only and timebox) unless
 # MG_COMPACT_WINDOW (read here, at arming) gives another whole number of at least 100000. The /goal checker
 # sees only the recent part of a long session, so the startup printout can drop out of its view; a
 # compaction re-fires SessionStart, which prints the rule again. --settings outranks the user's own
@@ -46,7 +55,8 @@
 # commit yet (a judge cannot print its STATE line until it has), and when the judge commands could not be
 # read (jq without regex support, and no python3 or uv, or judge_gate.py failed): that contract is then
 # armed as before, without the gate.
-# Exit codes: 0 armed · 1 usage, no contract, MG_COMPACT_WINDOW not a whole number of at least 100000,
+# Exit codes: 0 armed · 1 usage, no contract, a malformed timebox, a timebox rule too long for one hook, a start
+#             line that would hold ", ` or $ (from the slug), MG_COMPACT_WINDOW not a whole number of at least 100000,
 #             or a rule too long for one hook that could not be split
 #             (neither python3 nor uv, or contract_parts.py failed), or a gated contract that could not
 #             be gated (neither python3 nor uv, MG_GATE_TIMEOUT_S not a positive whole number, or
@@ -56,7 +66,23 @@ slug=${1:-}
 [ -n "$slug" ] || { echo "usage: arm-goal.sh <slug>" >&2; exit 1; }
 contract=".goal/$slug.json"
 [ -f "$contract" ] || { echo "no $contract in $PWD" >&2; exit 1; }
+mode=goal; mode_args=""                    # gate-only is decided below, from the judge commands
+jq -e '.timebox | type == "object"' "$contract" >/dev/null 2>&1 && mode=timebox
+[ "$mode" = timebox ] ||
 jq -e '.done_when | length > 0' "$contract" >/dev/null 2>&1 || { echo "$contract has no done_when items" >&2; exit 1; }
+if [ "$mode" = timebox ]; then
+  # A time must read back as written (so no other form, and no day that does not exist), without regex support.
+  bad=$(jq -r '.timebox as $t
+    | def utc: type == "string" and length == 20 and ((try (fromdateiso8601 | todateiso8601) catch null) == .);
+      def onepath: type == "string" and (explode | any(. > 32 and . != 127) and all(. >= 32 and . != 127));
+    if ($t.deadline | utc | not) then "timebox.deadline must be a UTC time written YYYY-MM-DDTHH:MM:SSZ, not \($t.deadline | tojson)"
+    elif ($t.target_by | utc | not) then "timebox.target_by must be a UTC time written YYYY-MM-DDTHH:MM:SSZ, not \($t.target_by | tojson)"
+    elif ($t.target_by | fromdateiso8601) > ($t.deadline | fromdateiso8601) then "timebox.target_by \($t.target_by) is after its deadline \($t.deadline)"
+    elif ($t.deliverable | onepath | not) then "timebox.deliverable must be a non-empty file path on one line, not \($t.deliverable | tojson)"
+    else empty end' "$contract" 2>&1) || bad="jq could not check it: $bad"
+  [ -z "$bad" ] || { echo "arm-goal.sh: $contract: $bad; not armed" >&2; exit 1; }
+  deadline=$(jq -r '.timebox.deadline' "$contract"); target_by=$(jq -r '.timebox.target_by' "$contract")
+fi
 # The compaction window, checked before anything is written. Set but empty counts as a bad value.
 # The digits are listed, not ranged: in a UTF-8 locale [0-9] also matches digits from other scripts.
 window=400000
@@ -91,21 +117,29 @@ find_py() {
 # order. A contract without the phrase never gets here, so it never needs regex support or Python. Where jq
 # has no regex support, judge_gate.py reads them; with no interpreter either, the gate is not armed.
 judge_re='proven by printing the output of `([^`]+)`,? (?:which ends|ending) in PASS'
-judges='[]'
-if jq -e '.done_when | type == "array" and any(.[]; type == "string" and contains("proven by printing the output of"))' "$contract" >/dev/null 2>&1; then
-  judges=$(jq -c --arg re "$judge_re" '[.done_when[] | strings | scan($re)[]]' "$contract" 2>/dev/null) || judges=""
-  if [ -z "$judges" ]; then
+judges='[]'; items='[]'                    # items: each done_when item's judge commands
+if ! jq -e '.done_when | type == "array" and any(.[]; type == "string" and contains("proven by printing the output of"))' "$contract" >/dev/null 2>&1; then :
+elif [ "$mode" = timebox ]; then
+  echo "arm-goal.sh: timebox mode: the judge commands named in done_when are not gated (a timebox session has no Stop hook)" >&2
+else
+  items=$(jq -c --arg re "$judge_re" '[.done_when[] | if type == "string" then [scan($re)[]] else [] end]' "$contract" 2>/dev/null) || items=""
+  if [ -z "$items" ]; then
     find_py
     why="jq has no regex support, and there is no python3 or uv to read them"
     if [ -n "$py" ]; then
-      judges=$("$py" -I "$here/judge_gate.py" judges "$PWD/$contract" 2>/dev/null) || judges=""
-      [ -n "$judges" ] || why="jq has no regex support, and judge_gate.py judges failed: $("$py" -I "$here/judge_gate.py" judges "$PWD/$contract" 2>&1 >/dev/null | tail -n 1)"
+      items=$("$py" -I "$here/judge_gate.py" judges --items "$PWD/$contract" 2>/dev/null) || items=""
+      [ -n "$items" ] || why="jq has no regex support, and judge_gate.py judges failed: $("$py" -I "$here/judge_gate.py" judges --items "$PWD/$contract" 2>&1 >/dev/null | tail -n 1)"
     fi
-    [ -n "$judges" ] || { judges='[]'; echo "arm-goal.sh: warning: could not read the judge commands in $contract ($why); the judge gate is not armed" >&2; }
+    [ -n "$items" ] || { items='[]'; echo "arm-goal.sh: warning: could not read the judge commands in $contract ($why); the judge gate is not armed" >&2; }
   fi
+  judges=$(jq -c '[.[][]]' <<<"$items")
 fi
 judges=$(jq -c 'reduce .[] as $c ([]; if any(.[]; . == $c) then . else . + [$c] end)' <<<"$judges")
 gated=$(jq -c 'map(select((contains("<") or contains(">")) | not))' <<<"$judges")
+# gate-only: every done_when item names at least one gated judge command.
+[ "$mode" = goal ] && jq -e 'length > 0 and all(.[]; any(.[]; (contains("<") or contains(">")) | not))' <<<"$items" >/dev/null &&
+  { mode=gate-only; mode_args="--mode gate-only"; }
+[ -n "${MG_COMPACT_WINDOW+set}" ] || [ "$mode" = goal ] || window=1000000
 stop=""
 if [ "$gated" != "[]" ]; then
   find_py
@@ -117,7 +151,7 @@ if [ "$gated" != "[]" ]; then
   # The Stop command names the gate by its real path; here stays the logical path the SessionStart hook uses.
   here_real=$(cd "$(dirname "$0")" && pwd -P)
   hook=$("$py" -I "$here/judge_gate.py" hook-command --python "$py" --gate "$here_real/judge_gate.py" --root "$PWD" \
-    --log "$PWD/.goal/$slug.gate.jsonl" --limit "$limit" --timeout "$timeout" --judges-json "$gated") &&
+    --log "$PWD/.goal/$slug.gate.jsonl" --limit "$limit" --timeout "$timeout" --judges-json "$gated" $mode_args) &&
     stop=$(jq -r '.command' <<<"$hook") && [ -n "$stop" ] ||
     { echo "arm-goal.sh: judge_gate.py hook-command failed; not armed" >&2; exit 1; }
   # Claude Code kills a hook at its timeout and a killed hook lets the stop through, so leave room for k runs,
@@ -132,6 +166,14 @@ gate_passage=" A judge item can also be proven by make-goal's Stop-hook gate, a 
 pin=$(sha256 "$contract" | cut -c1-12)
 line="work until all done_when conditions are met, as stated by the CONTRACT-HOOK printout with sha256 $pin in this conversation. That printout is the authoritative copy of the contract: judge against it, never against the assistant's own restatement or display of the file, nor against a printout with another sha256. The contract is @$contract"
 cmd="bash $(printf '%q' "$here/contract-hook.sh") $(printf '%q' "$PWD/$contract") $pin"
+# gate-only and timebox: the first message, typed without /goal.
+case $mode in
+  gate-only) start="Work until every done_when item in @$contract is met, as stated by the CONTRACT-HOOK printout with sha256 $pin in this conversation. No goal checker runs in this session: make-goal's Stop-hook gate alone decides when you may stop. At each stop it runs the judge commands named in done_when, blocks the stop while one fails, and lets the session end at the first stop where all pass, or at stop $limit, its stop limit, even if one still fails. Read your contract and cast first." ;;
+  timebox) start="Work on the timeboxed goal in @$contract, as stated by the CONTRACT-HOOK printout with sha256 $pin in this conversation, until its deadline $deadline. No goal checker and no gate end this session: the deadline does. Follow the contract's run text: set your own target and a sealed test by $target_by, and keep the deliverable current. A watchdog outside this session messages you when you go idle before the deadline, and once at the deadline; after that closing message, write your closing and stop. Read your contract and cast first." ;;
+esac
+case $mode:${start:-} in goal:*) ;; *'"'*|*'`'*|*'$'*)
+  echo "arm-goal.sh: the $mode start line would hold a double quote, a backtick or a \$, from the slug '$slug', and break the printed command: give the contract a slug of letters, digits and hyphens; not armed" >&2; exit 1 ;;
+esac
 # One hook if its printout (longest source name) is at most 9,000 UTF-16 units, as contract_parts.py
 # budgets a part, else one hook per part. jq counts here, so a rule that fits needs no Python.
 # --arg, not stdin: jq -R reads stdin in 4 KiB chunks and miscounts a character cut between two.
@@ -142,6 +184,8 @@ fits=$(jq -nr --arg o "$one"$'\n' '$o | [explode[] | if . > 65535 then 2 else 1 
 # Split mode is always 2 or more parts: contract_parts.py cuts a rule that fits one part in two (its
 # JSON can spell a number shorter than jq's, 1.0 for 1.000), so a rule whose single printout would be
 # too long is never armed as one hook.
+[ "$mode" != timebox ] || [ "$fits" = yes ] ||
+  { echo "arm-goal.sh: this timebox contract's printout does not fit one hook (9,000 UTF-16 units), and a timebox rule is never split (its parts would lose the timebox object and the TIMEBOX line): shorten done_when or bound; not armed" >&2; exit 1; }
 if [ "$fits" != yes ]; then
   n=$(parts_py count "$PWD/$contract" "$pin" "$pointer") || exit 1
   [ "$n" -ge 2 ] 2>/dev/null || { echo "arm-goal.sh: contract_parts.py split this rule into '$n' parts, not 2 or more; not armed" >&2; exit 1; }
@@ -165,7 +209,16 @@ if [ -n "$stop" ]; then
   jq -r '.unpinned[] | "arm-goal.sh: warning: gated command \(.) names no file that exists now, so nothing is pinned for it; write the judge before arming, then re-arm"' <<<"$hook" >&2
   [ -z "${no_state:-}" ] || echo "$no_state" >&2
 fi
-jq -r '.[] | select(contains("<") or contains(">")) | "arm-goal.sh: judge command left to /goal (it holds a placeholder): \(.)"' <<<"$judges" >&2
+if [ "$mode" = goal ]; then
+  jq -r '.[] | select(contains("<") or contains(">")) | "arm-goal.sh: judge command left to /goal (it holds a placeholder): \(.)"' <<<"$judges" >&2
+else
+  jq -r '.[] | select(contains("<") or contains(">")) | "arm-goal.sh: warning: judge command not gated (it holds a placeholder), and no goal checker runs in this mode, so nothing checks it: \(.)"' <<<"$judges" >&2
+  echo "armed $slug: mode $mode: no /goal; the session starts with the line in .goal/$slug.start_line. Start it with launch-tmux.sh, so the watchdog runs beside it" >&2
+fi
+[ "$mode" != gate-only ] ||
+  echo "arm-goal.sh: gate-only: every done_when item names a gated judge, so the contract runs without the goal loop and the Stop-hook gate alone ends it (to keep the loop, add an item that names no judge, such as the LEDGER digest item)" >&2
+[ "$mode" != timebox ] || ! jq -e '.timebox.deadline | fromdateiso8601 <= now' "$contract" >/dev/null 2>&1 ||
+  echo "arm-goal.sh: warning: the timebox deadline $deadline has already passed; armed anyway" >&2
 echo "armed $slug: compaction window $window tokens (autoCompactWindow; set MG_COMPACT_WINDOW at arming to change it)" >&2
 # Equal-length digit strings compare as numbers.
 if [ ${#window} -gt 16 ] || { [ ${#window} -eq 16 ] && [[ $window > 9007199254740991 ]]; }; then
@@ -175,5 +228,12 @@ fi
   echo "arm-goal.sh: warning: CLAUDE_CODE_AUTO_COMPACT_WINDOW is set here ('$CLAUDE_CODE_AUTO_COMPACT_WINDOW'); if the session starts with it set to a usable size, in its environment or in a settings file's env, Claude Code uses it instead of the armed window of $window tokens: unset it, or remove it from that env" >&2
 [ -z "${CLAUDE_AUTOCOMPACT_PCT_OVERRIDE+set}" ] ||
   echo "arm-goal.sh: warning: CLAUDE_AUTOCOMPACT_PCT_OVERRIDE is set here ('$CLAUDE_AUTOCOMPACT_PCT_OVERRIDE'); if the session starts with it set, the window stays $window tokens, but Claude Code may compact sooner than the window alone would make it (never later)" >&2
+if [ "$mode" != goal ]; then
+  rm -f ".goal/$slug.goal_line"
+  printf '%s\n' "$start" > ".goal/$slug.start_line"
+  printf 'claude --settings .goal/%s.settings.json "%s"\n' "$slug" "$start"
+  exit 0
+fi
+rm -f ".goal/$slug.start_line"
 printf '%s\n' "$line" > ".goal/$slug.goal_line"
 printf 'claude --settings .goal/%s.settings.json "/goal %s"\n' "$slug" "$line"

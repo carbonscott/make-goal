@@ -22,7 +22,7 @@ While it asks, it keeps its interview and draft pages in `.goal/<slug>.page/`. W
 claude --settings .goal/<slug>.settings.json "/goal work until all done_when conditions are met, as stated by the CONTRACT-HOOK printout with sha256 <pin> in this conversation. …"
 ```
 
-Or say **launch** (or "write it and launch", or "launch auto" to pick a permission mode) and the skill starts the campaign for you with [`scripts/launch-tmux.sh`](scripts/launch-tmux.sh): a fresh Claude Code session in tmux session `goal-<slug>`, with Remote Control on and `/goal` as its first message. Attach with `tmux attach -t goal-<slug>`, or open the Remote Control session of the same name. The script never answers Claude Code's folder-trust prompt; if the folder isn't trusted yet, it tells you to attach and decide, and the campaign starts once you trust it. Without tmux, it prints the plain command instead.
+Or say **launch** (or "write it and launch", or "launch auto" to pick a permission mode) and the skill starts the campaign for you with [`scripts/launch-tmux.sh`](scripts/launch-tmux.sh): a fresh Claude Code session in tmux session `goal-<slug>`, with Remote Control on and `/goal` as its first message. Attach with `tmux attach -t goal-<slug>`, or open the Remote Control session of the same name. The script never answers Claude Code's folder-trust prompt; if the folder isn't trusted yet, it tells you to attach and decide, and the campaign starts once you trust it. Without tmux, it prints the plain command instead. In gate-only and timebox mode (see Stop modes) it sends the contract's start line in place of `/goal`, waits until the session is working, and starts a watchdog in a second window of the same tmux session.
 
 ## Arming the checker
 
@@ -32,11 +32,11 @@ Or say **launch** (or "write it and launch", or "launch auto" to pick a permissi
   Claude Code shows a hook's output whole only up to 10,000 UTF-16 units. A rule that fits is armed as one hook, as before; a rule too long for one hook is armed as one hook per part, each within that limit. Each part opens with a label (`CONTRACT-HOOK`, the source, `part i of N`, the pin), and the parts, joined in order, are the rule. Every printout also carries one `Running agent:` line, the single hook's last line or part N's, that tells the agent to re-read its contract and cast from disk. The settings file also sets `disableAllHooks` to `false`, which outranks the project's own settings files, so a `disableAllHooks: true` written there can't silence this hook or `/goal`'s checks. Hooks you switched off elsewhere with `disableAllHooks` run in this session too.
   The settings file also sets a compaction window, `autoCompactWindow` (see below).
   When the contract has a judge the gate can run, the settings file also holds a Stop hook: the judge gate (next section).
-- **`.goal/<slug>.goal_line`** is the `/goal` line. It names that printout, pinned by the contract's sha256, as the copy to judge against. When the rule comes in parts, it says so. When the contract is gated, it holds one more passage, two sentences, about the gate.
+- **`.goal/<slug>.goal_line`** is the `/goal` line. It names that printout, pinned by the contract's sha256, as the copy to judge against. When the rule comes in parts, it says so. When the contract is gated, it holds one more passage, two sentences, about the gate. In gate-only and timebox mode, `arm-goal.sh` writes `.goal/<slug>.start_line` instead, a plain first message rather than a `/goal` command, and prints `claude --settings .goal/<slug>.settings.json "<start line>"` (see Stop modes).
 
 The session has to start with `--settings`: the printed command and `launch-tmux.sh` both do. A `/goal` line typed into a session started without it finds no printout and is never judged met. To arm a contract by hand: `bash ~/.claude/skills/make-goal/scripts/arm-goal.sh <slug>` from the folder that holds `.goal/`. The experiments behind this design, and how to rerun them, are on branch [`proof-assets/arming`](https://github.com/carbonscott/make-goal/tree/proof-assets/arming/proof/arming).
 
-**The compaction window.** The `/goal` checker sees only the recent part of a long session. So in a long session that has not compacted, the printout from the session's start can drop out of its view, and the checker can no longer judge the goal met. Each compaction runs the SessionStart hook again, and it prints the rule again. So the settings file sets the session's window, `autoCompactWindow`, so that it compacts while that printout is still in view. The default is 400000 tokens, well before a 1,000,000 window fills.
+**The compaction window.** The `/goal` checker sees only the recent part of a long session. So in a long session that has not compacted, the printout from the session's start can drop out of its view, and the checker can no longer judge the goal met. Each compaction runs the SessionStart hook again, and it prints the rule again. So the settings file sets the session's window, `autoCompactWindow`, so that it compacts while that printout is still in view. The default is 400000 tokens, well before a 1,000,000 window fills. In gate-only and timebox mode, where no `/goal` checker reads the session, the default is 1000000.
 
 To change it, set `MG_COMPACT_WINDOW` when you arm: `MG_COMPACT_WINDOW=600000 bash ~/.claude/skills/make-goal/scripts/arm-goal.sh <slug>`. It must be a whole number of tokens, at least 100000. Any other value, an empty one included, makes `arm-goal.sh` exit 1 and write nothing, so the old files stay as they were. Raise it when the checker can see more of a session.
 
@@ -82,6 +82,27 @@ If every command passes from the record or the log, the stop goes through and th
 - Claude Code shortens Bash output over about 30 KB, and the PASS line can be lost. Keep judge output short.
 - The gate's runs use `-I`, so a judge cannot import a module that sits beside it.
 
+## Stop modes
+
+`arm-goal.sh` picks one of three modes from the contract's shape:
+
+- **`/goal`**, for a contract with no `timebox` object and at least one `done_when` item that names no gated judge (make-goal's own contracts end with the LEDGER digest item, which names none). The `/goal` checker ends the loop, as above. Window 400000.
+- **gate-only**, when every `done_when` item names a judge the gate runs. The session starts with no `/goal`, and the Stop-hook gate alone ends it: at the first stop where every judge passes, or at its stop limit, after the agent prints a gap report. The ledger and claims items become one built-in judge, [`scripts/judge_ledger.py`](scripts/judge_ledger.py), copied to `.goal/<slug>.judges/judge-ledger.py`. Window 1000000.
+- **timebox**, when the contract has a `timebox` object. No `/goal` and no gate: the agent sets its own target and a sealed test by `target_by`, keeps the deliverable current, and stops after the watchdog's closing message at the deadline. Window 1000000.
+
+```json
+"done_when": [
+  "Every parser test passes, proven by printing the output of `python3 .goal/fast-parse.judges/judge-tests.py`, which ends in PASS.",
+  "The ledger shows at least 3 complete iterations and the claims file is well formed, proven by printing the output of `python3 .goal/fast-parse.judges/judge-ledger.py`, which ends in PASS."
+]
+```
+
+```json
+"timebox": {"deadline": "2026-12-19T21:00:00Z", "target_by": "2026-12-19T20:40:00Z", "deliverable": "report.md"}
+```
+
+An all-gated contract that ran under `/goal` before now runs gate-only, and `arm-goal.sh` says so on stderr; to keep `/goal`, add an item that names no judge, such as the LEDGER digest item. Start either new mode with **launch**: only `launch-tmux.sh` runs the watchdog, [`scripts/watchdog.py`](scripts/watchdog.py), in a window named `watchdog` beside the session. When the session sits idle at its prompt, it types a nudge (and, in timebox mode, one closing message at the deadline), never into a dialog, and logs each one to `.goal/<slug>.watchdog.log`. Contract templates, the start lines, the gate's gate-only messages and the watchdog's flags are in [`references/modes.md`](references/modes.md).
+
 ## Install
 
 Clone the repo into your Claude Code skills folder. The skill needs `references/` next to `SKILL.md`, so copy or link the whole directory:
@@ -98,7 +119,7 @@ Inside Claude Code:
 /make-goal <rough goal description>
 ```
 
-Rough is fine. The skill interviews you in rounds of web pages it serves (see Pages below), or right in the conversation if you prefer (it asks first): one question per card, with choices to tap and a comment box. It fills any missing pieces (goal type, measurable end state, proof, guardrails), asks whether a judge program (`judge-<what>.py`, printing PASS or FAIL) could check each end state, and ranges wider for as many rounds as it takes. Then it serves a draft page: each done_when item written for a person to read and marked keep, change or drop, the defaults (2–5 subagents per iteration, at least 3 iterations, stop after 9 turns, a running claims file, the `basic` goal-cast and the delegation guard) as controls you can change, and an evaluator dry-run that confirms the condition is judgeable from text. It writes nothing until you approve, on the page or in the conversation, and it launches only when you say so in the conversation.
+Rough is fine. The skill interviews you in rounds of web pages it serves (see Pages below), or right in the conversation if you prefer (it asks first): one question per card, with choices to tap and a comment box. It fills any missing pieces (goal type, measurable end state, proof, guardrails), asks whether a judge program (`judge-<what>.py`, printing PASS or FAIL) could check each end state, and ranges wider for as many rounds as it takes. Then it serves a draft page: each done_when item written for a person to read and marked keep, change or drop, the defaults (2–5 subagents per iteration, at least 3 iterations, stop after 9 turns, a running claims file, the `basic` goal-cast and the delegation guard) as controls you can change, and an evaluator dry-run that confirms the condition is judgeable from text. It writes nothing until you approve, on the page or in the conversation, and it launches only when you say so in the conversation. Give it a time budget and it proposes a timebox (see Stop modes).
 
 You can also hand it a fully pre-written condition — it still wraps it in the contract schema, validates it, runs the dry-run, and serves the draft page.
 

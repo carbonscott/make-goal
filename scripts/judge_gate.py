@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """make-goal's Stop-hook judge gate. Stdlib only; runs under python3 -I (it imports nothing of its own).
 usage: judge_gate.py state <repo>
-       judge_gate.py judges <contract.json>
+       judge_gate.py judges [--items] <contract.json>
        judge_gate.py hook-command --python P --gate G --root DIR --log FILE --limit L --timeout T --judges-json J
-       judge_gate.py stop --root DIR --log FILE --limit L --timeout T --judge CMD ... [--pin SHA=FILE ...]
+                                  [--mode gate-only]
+       judge_gate.py stop --root DIR --log FILE --limit L --timeout T [--mode gate-only] --judge CMD ...
+                          [--pin SHA=FILE ...]
 
 state         prints "STATE <realpath of repo> <hex>", the fingerprint a judge prints as its first line.
               hex = sha256(HEAD + "\\n" + status + "\\n" + diff) over `git -C <repo>` rev-parse HEAD (stripped),
@@ -11,6 +13,7 @@ state         prints "STATE <realpath of repo> <hex>", the fingerprint a judge p
               -- . ':(exclude).goal'. Exit 1 when git cannot answer (not a repo, no commit).
 judges        prints the JSON list of judge commands in the contract's done_when string items (the proof
               phrase "proven by printing the output of `<cmd>`, which ends in PASS"), for a jq without regex.
+              --items: one list per done_when item instead ([] for an item that is not a string).
 hook-command  prints {"command": C, "pins": [{"path", "sha256"}], "unpinned": [CMD]} for arm-goal.sh. C, the
               Stop hook command, is P -I -c BOOT G <sha256 of G> stop ...; then any exit other than 0 or 2 (a
               missing interpreter or gate script, a crash) prints "JUDGE-GATE: judge_gate.py exited <r> (its
@@ -20,6 +23,7 @@ hook-command  prints {"command": C, "pins": [{"path", "sha256"}], "unpinned": [C
               text "JUDGE-GATE" or "Run exactly" (Claude Code shows C in front of every block): both messages
               build "JUDGE-GATE" when they run. Every regular file a judge command names (a token, or the part
               after = in --x=y) is pinned too (--pin); "unpinned" lists the commands that name no such file.
+              --mode gate-only puts --mode gate-only in C's stop args; without it C is as it always was.
 stop          what the Stop hook runs, hook input JSON on stdin. A run of a judge is a run in the armed folder
               (--root). Per judge command, in order:
               record  the LAST main-thread (not isSidechain) assistant tool_use named Bash whose command is
@@ -53,6 +57,9 @@ stop          what the Stop hook runs, hook input JSON on stdin. A run of a judg
               source "rerun"). Input that is not JSON always blocks and is not logged; a gate file that
               changed since arming always blocks (BOOT). n = 1 + this session's earlier lines in --log; each
               call appends {n, decision, judges: [{command, source, pass, state}], session, time}.
+              --mode gate-only (a session with no /goal checker, so nothing to show a run to): a would-be show is
+              an allow (logged "allow", its judges keep source "rerun"), and every block message (a judge's FAIL
+              or an error) ends with GATE_ONLY (L = --limit), after LAST_STOP when n == L-1.
               Writes only --log.
 """
 import hashlib, json, os, re, shlex, signal, subprocess, sys, time
@@ -76,6 +83,13 @@ AFTER = ("; r=$?; [ $r -eq 0 ] && exit 0; [ $r -eq 2 ] && exit 2; printf '%s-GAT
 # BOOT and AFTER build "JUDGE-GATE" when they run.
 NOT_IN_COMMAND = ("JUDGE-GATE", "Run exactly")
 JUDGE_RE = re.compile(r"proven by printing the output of `([^`]+)`,? (?:which ends|ending) in PASS")
+# stop --mode gate-only: the end of every block message (L = the stop limit), after LAST_STOP at stop L-1.
+GATE_ONLY = ("No goal checker runs in this session: this gate alone ends it, at the first stop where every judge passes, "
+             "or at stop {L} of {L} even if a judge still fails. If a judge cannot pass, print a gap report in your reply "
+             "to this message: the words gap report, then each failing judge's exact command as in its Run exactly line, "
+             "and why it fails.")
+LAST_STOP = "Your next stop is the last one (stop {L} of {L})."
+gate_only_limit = None         # set by stop --mode gate-only
 
 
 def git_out(repo, *args):
@@ -173,6 +187,10 @@ def cmd_hook_command(argv):
         raise ValueError("--judges-json must be a non-empty list of commands")
     parts = [py, "-I", "-c", BOOT, gate, sha256_file(gate), "stop", "--root", root, "--log", log,
              "--limit", str(limit), "--timeout", str(timeout)]
+    if "mode" in o:
+        if o["mode"] != "gate-only":
+            raise ValueError("--mode must be gate-only, not %r" % o["mode"])
+        parts += ["--mode", "gate-only"]
     for j in judges:
         parts += ["--judge", j]
     pins, unpinned = pins_for(judges, root)
@@ -189,13 +207,15 @@ def cmd_hook_command(argv):
 
 def cmd_judges(argv):
     """The judge commands of a contract, as arm-goal.sh's jq finds them (for a jq without regex support)."""
+    items = argv[:1] == ["--items"]
+    argv = argv[1:] if items else argv
     if len(argv) != 1:
-        sys.stderr.write("usage: judge_gate.py judges <contract.json>\n")
+        sys.stderr.write("usage: judge_gate.py judges [--items] <contract.json>\n")
         return 1
     with open(argv[0], "rb") as f:
         dw = json.loads(f.read().decode("utf-8")).get("done_when")
-    cmds = [c for it in dw if isinstance(it, str) for c in JUDGE_RE.findall(it)] if isinstance(dw, list) else []
-    sys.stdout.write(json.dumps(cmds) + "\n")
+    per = [JUDGE_RE.findall(it) if isinstance(it, str) else [] for it in dw] if isinstance(dw, list) else []
+    sys.stdout.write(json.dumps(per if items else [c for cs in per for c in cs]) + "\n")
     return 0
 
 
@@ -357,6 +377,14 @@ def run_exactly(judges):
     return ["Run exactly: " + c for c in judges]
 
 
+def block_end(n=None):
+    """What a block message ends with: nothing in /goal mode; in gate-only a last line with GATE_ONLY."""
+    if gate_only_limit is None:
+        return ""
+    last = LAST_STOP.format(L=gate_only_limit) + " " if n is not None and n == gate_only_limit - 1 else ""
+    return "\n" + last + GATE_ONLY.format(L=gate_only_limit)
+
+
 def ceiling(n, limit, what):
     sys.stdout.write(json.dumps({
         "continue": False, "stopReason": "JUDGE-GATE: " + CEILING_LINE,
@@ -375,15 +403,15 @@ def error_exit(reason, judges, logp, n, limit, session, advice=None):
     if decision == "allow-ceiling":
         return ceiling(n, limit, "error: %s; not settled: %s" % (reason, ", ".join(judges)))
     if advice:                       # an error running a judge cannot clear: no "Run exactly"
-        sys.stderr.write("JUDGE-GATE error: %s. %s\n" % (reason, advice))
+        sys.stderr.write("JUDGE-GATE error: %s. %s%s\n" % (reason, advice, block_end(n)))
         return 2
-    return error_block(reason, judges)
+    return error_block(reason, judges, n)
 
 
-def error_block(reason, judges):
+def error_block(reason, judges, n=None):
     sys.stderr.write("\n".join(["JUDGE-GATE error: %s. This stop is blocked (the gate fails closed). Run each "
                                 "command below exactly as written, by itself, with the Bash tool:" % reason]
-                               + run_exactly(judges)) + "\n")
+                               + run_exactly(judges)) + block_end(n) + "\n")
     return 2
 
 
@@ -424,9 +452,15 @@ def judge(cmd, rows, logged, root, timeout):
 
 
 def cmd_stop(argv):
+    global gate_only_limit
     o = pairs(argv, multi=("judge", "pin"))
     root, logp, judges = o["root"], o["log"], o["judge"]
     limit, timeout = posint(o["limit"], "--limit"), posint(o["timeout"], "--timeout")
+    if o.get("mode", "gate-only") != "gate-only":
+        raise ValueError("--mode must be gate-only, not %r" % o["mode"])
+    gate_only = "mode" in o
+    if gate_only:
+        gate_only_limit = limit
     if not judges:
         raise ValueError("no --judge command")
     try:
@@ -474,6 +508,8 @@ def cmd_stop(argv):
         # At the limit a show blocks once per session: a judge whose own run changes the repo is never fresh.
         if shown and n >= limit and any(l.get("decision") == "show" for l in logged):
             decision = "allow"
+        if gate_only:                        # no /goal checker to show a run to
+            decision = "allow"
     else:
         decision = "allow-ceiling" if n >= limit else "block"
     try:
@@ -503,7 +539,7 @@ def cmd_stop(argv):
         msg.append("Run exactly: " + r["command"])
         msg.append("  why: " + r["why"] + (", its last lines:" if r["out"].strip() else ", no output."))
         msg.extend(tail(r["out"]))
-    sys.stderr.write("\n".join(msg) + "\n")
+    sys.stderr.write("\n".join(msg) + block_end(n) + "\n")
     return 2
 
 
@@ -530,8 +566,8 @@ def main(argv):
         try:
             return cmd_stop(argv[1:])
         except Exception as e:
-            sys.stderr.write("JUDGE-GATE error: %s: %s. This stop is blocked (the gate fails closed).\n"
-                             % (type(e).__name__, e))
+            sys.stderr.write("JUDGE-GATE error: %s: %s. This stop is blocked (the gate fails closed).%s\n"
+                             % (type(e).__name__, e, block_end()))
             return 2
     if argv and argv[0] == "judges":
         try:

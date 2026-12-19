@@ -1,2 +1,3 @@
 # Dogfooding goal contracts + ledgers written when running /goal on this repo
 .goal/
+__pycache__/
