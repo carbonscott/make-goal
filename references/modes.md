@@ -32,7 +32,8 @@ Each mode deletes the other modes' line file, so `launch-tmux.sh` never sends a 
 - It prints no STATE line (it reads only `.goal/`, which the gate's fingerprint leaves out), so the agent's last run of it settles the command at every later stop: the agent runs it again after each ledger or claims update.
 - The bound is the gate's stop limit, L = the ledger's `limits.max_turns`. At stop L the gate lets the stop through even if a judge still fails, and stops Claude: the session ends there. Every stop counts, each block included, so keep the default ceiling (3 × floor) or more. Write it as: "OR: the gate's stop limit, stop <L>. At that stop the gate ends the session even if a judge still fails. If a judge cannot pass, print a gap report before then: the words gap report, each failing judge's exact command, and why it fails."
 - `run`, since no `/goal` drives the loop: "Keep working across turns toward done_when below. Every item names a judge; make-goal's Stop-hook gate runs them at each stop, blocks the stop while one fails, and lets the session end when all pass, or at its stop limit. Run each judge yourself before you stop. Do not stop early on partial progress. If a judge cannot pass, print a gap report: the words gap report, each failing judge's exact command, and why."
-- Drop the ledger clause's last sentence, about the evaluator: the judge reads the file. The per-turn digest may stay, for the user.
+- Drop the ledger clause's last sentence, about the evaluator: the judge reads the file. The per-turn digest may stay, for the user. Keep the iterations clause: the built-in judge enforces the same floor. The claims clause's final `cat` sentence may stay too; only the judge checks the file.
+- A judge that reads a file the loop has not made yet: add to `run` "Run git add -N on each new file a judge reads." Only the running agent can do it, once the file exists.
 
 **At each stop** the gate works as SKILL.md, Judge gate, says, with two changes. It never blocks a stop only to show its own passing run: there is no `/goal` to show it to, so that stop is allowed. And every block message ends with:
 
@@ -65,8 +66,10 @@ At stop L−1 it adds "Your next stop is the last one (stop L of L)." Messages i
 ```
 
 - `deadline`: absolute UTC, exactly `YYYY-MM-DDTHH:MM:SSZ`. For a duration, compute it from `date -u +%Y-%m-%dT%H:%M:%SZ` when you write the files (Output step 3), not when you draft, and tell the user the absolute time: the clock runs from the writing. Convert a clock time to UTC.
-- `target_by`: by when the agent has set its own target and sealed its test; same format, not after the deadline. Ask, offering "equal to the deadline (full freedom)" and an earlier checkpoint, such as a third of the way in.
+- `target_by`: by when the agent has set its own target and sealed its test; same format, not after the deadline. Ask, offering "equal to the deadline (full freedom)" and an earlier checkpoint, such as a third of the way in. With no answer, use a third of the way in.
 - `deliverable`: one file path, relative to the folder holding `.goal/`; not a directory.
+
+Put the `timebox` key right after `run`.
 
 `arm-goal.sh` exits 1 and writes nothing when the object is malformed. A deadline already past only warns on stderr; redraft the times if that was not meant.
 
@@ -75,6 +78,9 @@ At stop L−1 it adds "Your next stop is the last one (stop L of L)." Messages i
 - `run` carries the protocol, in place of the portable preamble. Template, with the real deliverable: "Work on the goal until the deadline in timebox; nothing else ends this session. By target_by, set your own target for <deliverable>, write a sealed test that checks it, and record the test file's sha256, in lowercase hex as sha256sum prints it, in the claims file; never edit or re-seal the test after that. Keep <deliverable> usable at all times and refresh it as it improves. When nothing is in flight, end your turn: the watchdog wakes you. After the watchdog's closing message, run the sealed test once more, write a closing (what you delivered, the sealed test's result, what is left), and stop."
 - `done_when` and `bound` are optional. A `done_when` item is printed, not enforced: no checker reads it, and its judge phrases are not gated. Say so on the draft page. The deadline is the bound.
 - `operating_mode` keeps role, budget, ledger and claims. Drop the iterations clause (no floor applies when only the deadline ends the session) and the ledger clause's last sentence, about the evaluator. Keep the claims file on: it holds the sealed test's sha256. If the user vetoes it, `run` names another file for the sha256.
+- No floor and no stop limit: the ledger's `limits` keep only `subagents_min` and `subagents_max`, the ledger clause's digest header reads `iterations N`, and the cast's `<delegation>` line gives no iteration range ("No iteration floor or ceiling: the deadline ends the session.").
+- The budget clause binds work turns only. Add to it: "A turn that answers a watchdog message, the closing included, may delegate nothing."
+- `type`: exploratory, unless the user named a fixed end state.
 - Keep the contract short: a timebox contract whose printout does not fit one hook makes `arm-goal.sh` exit 1.
 - The target is the agent's call. Write none for it unless the user gave one. Add no special handling for a goal with no evaluation ("make it as good as you can"); the scripts never special-case one.
 
@@ -84,7 +90,7 @@ At stop L−1 it adds "Your next stop is the last one (stop L of L)." Messages i
 TIMEBOX: deadline <deadline>, now <now>: <H>h <M>m left; target_by <t>: <H>h <M>m left; deliverable <d>
 ```
 
-A time already past reads `passed <H>h <M>m ago, no time left`.
+A time already past reads `passed <H>h <M>m ago, no time left`. The TUI does not draw SessionStart hook output: these lines reach the session, and its transcript, but not the screen.
 
 **The start line**, with the contract's pin and times filled in:
 
@@ -141,6 +147,7 @@ At Output steps 4 and 5, in a few lines:
 
 - The start command `arm-goal.sh` printed, verbatim. It runs no `/goal` command: the start line is the first message, as it is.
 - That only **launch** runs the watchdog; recommend it. In timebox mode the watchdog delivers the closing message: without it, the session learns the time only from the TIMEBOX line, at the start and after each compaction. In gate-only mode it only nudges a session that went idle before the gate let it end.
-- After launch: the attach line, the `watchdog` window beside the session, and the log, `.goal/<slug>.watchdog.log`.
+- After launch: the attach line, the `watchdog` window beside the session (it closes when the watchdog exits; its `.lock` file stays, harmless), and the log, `.goal/<slug>.watchdog.log`.
+- A permission mode that does not ask, such as **launch auto**: the watchdog never types into a dialog, so a session waiting on one gets no nudge and no closing message until someone answers it.
 - Gate-only: the stop limit L, and that the session ends at the first stop where every judge passes, or at stop L after a gap report. If the user expected `/goal`, say how to keep it: add an item that names no judge.
 - Timebox: the deadline and `target_by` in UTC, and that the clock started when the files were written.
