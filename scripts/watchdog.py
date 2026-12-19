@@ -18,8 +18,11 @@ visible, busy and dialog signs are read from the box down only (a dialog takes t
 a numbered list in Claude's last reply from reading as a menu); without the box, from the whole screen.
 On every poll that is not busy, and before each send, #{pane_current_command} must not be a shell (bash sh
 zsh dash fish): a shell (Claude Code has exited; launch-tmux.sh keeps the pane open) or a gone pane ->
-QUIET, exit. Typing is two-phase: the first word alone (send-keys -l), read the pane again, the input line
-must start with it; then the rest, a 0.5 s pause, Enter. Not confirmed: C-u, SKIP, try on a later poll.
+QUIET, exit. A pane in a tmux mode (copy or view mode, #{pane_in_mode}) gets `send-keys -X cancel` before typing.
+Typing is two-phase: the first word alone (send-keys -l), read the pane again, the input line must start with
+it; then the rest, a 0.5 s pause, Enter. Not confirmed (a draft on the input line?): BSpace once per key typed
+(never C-u, which would also wipe the draft), SKIP, try on a later poll.
+One watchdog per slug: it holds an exclusive lock on .goal/<slug>.watchdog.lock (holding its pid) from before START.
 timebox (the contract has a "timebox" object): before the deadline, at most one NUDGE per idle stretch (a
 stretch ends when busy is seen), and none in its last minute. At or after the deadline exactly one CLOSE,
 typed at the first poll that is not busy after a poll that was not busy either, with the input box visible,
@@ -29,10 +32,11 @@ gate-only (no "timebox"): reads .goal/<slug>.gate.jsonl rows whose "time" is at 
 latest such row's decision is allow or allow-ceiling: QUIET, exit. Else at most one NUDGE per idle stretch.
 Times are read on any Python 3: a deadline in ...Z, +HH:MM or +HHMM form (no offset = UTC), and the gate's
 +0000 (no offset = this machine's local time).
-Exit codes: 0 ended (QUIET logged) · 1 usage, no tmux, an unreadable contract or deadline (nothing logged)
+Exit codes: 0 ended (QUIET logged) · 1 usage, no tmux, an unreadable contract or deadline, or another watchdog
+            runs for this slug (nothing logged)
             · 3 stopped by a signal (QUIET logged)
 """
-import argparse, datetime as dt, json, os, re, shutil, signal, subprocess, sys, time
+import argparse, datetime as dt, errno, fcntl, json, os, re, shutil, signal, subprocess, sys, time
 
 UTC = dt.timezone.utc
 SHELLS = {"bash", "sh", "zsh", "dash", "fish"}
@@ -127,15 +131,17 @@ class Screen:
 
 def check_command():
     """QUIET, exit when the pane is gone (display -t on a missing pane id prints "" and exits 0, so list them all)
-    or runs a shell in front."""
-    rows = (tmux("list-panes", "-a", "-F", "#{pane_id} #{pane_current_command}") or "").splitlines()
-    cmd = next((r.partition(" ")[2] for r in rows if r.partition(" ")[0] == PANE), None)
-    if cmd is None:
+    or runs a shell in front. Else True when the pane is in a tmux mode (copy or view mode: keys go to that mode)."""
+    rows = (tmux("list-panes", "-a", "-F", "#{pane_id} #{pane_in_mode} #{pane_current_command}") or "").splitlines()
+    row = next((r.split(" ", 2) for r in rows if r.split(" ", 1)[0] == PANE), None)
+    if row is None:
         quiet("pane %s is gone; nothing more to watch" % PANE)
+    in_mode, cmd = row[1:2] == ["1"], (row[2:] or [""])[0]
     name = os.path.basename(cmd.strip()).lstrip("-")
     if name in SHELLS:
         quiet("pane %s runs %s in front, not Claude Code (it has exited, or runs without job control); nothing typed"
               % (PANE, name))
+    return in_mode
 
 
 def look():
@@ -150,6 +156,12 @@ def look():
 def send(message):
     """Type one message, two-phase. True when it was entered."""
     prefix, rest = message.split(" ", 1)
+    if check_command():                          # copy or view mode (someone scrolled back): leave it first
+        tmux("send-keys", "-t", PANE, "-X", "cancel")
+        time.sleep(0.2)
+        if check_command():
+            skip("pane %s stays in a tmux mode after send-keys -X cancel; nothing typed" % PANE)
+            return False
     s = look()
     if s is None:
         return False
@@ -159,7 +171,6 @@ def send(message):
     if s.box is None:
         skip("the input box is not visible; nothing typed")
         return False
-    check_command()
     tmux("send-keys", "-t", PANE, "-l", prefix)
     for _ in range(8):
         time.sleep(0.25)
@@ -169,8 +180,9 @@ def send(message):
             time.sleep(0.5)
             tmux("send-keys", "-t", PANE, "Enter")
             return True
-    tmux("send-keys", "-t", PANE, "C-u")
-    skip("%s did not appear at the start of the input line; cleared it with C-u, will try again" % prefix)
+    tmux("send-keys", "-t", PANE, "-N", str(len(prefix)), "BSpace")   # only what was typed: a draft stays
+    skip("%s did not appear at the start of the input line (a draft there?); erased the %d keys typed, will try again"
+         % (prefix, len(prefix)))
     return False
 
 
@@ -227,6 +239,18 @@ def main():
     except (OSError, ValueError) as e:
         p.error("cannot read %s in %s (%s)" % (path, os.getcwd(), e))
     box = contract.get("timebox") if isinstance(contract, dict) else None
+    lock = os.path.join(".goal", a.slug + ".watchdog.lock")
+    try:                                         # held until exit; never truncated before it is ours
+        fd = os.open(lock, os.O_RDWR | os.O_CREAT, 0o644)
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError as e:
+        if e.errno in (errno.EAGAIN, errno.EWOULDBLOCK, errno.EACCES):
+            print("watchdog.py: another watchdog runs for %s (it holds %s); not starting a second" % (a.slug, lock),
+                  file=sys.stderr)
+            sys.exit(1)
+        p.error("cannot lock %s (%s)" % (lock, e))
+    os.ftruncate(fd, 0)
+    os.write(fd, b"%d\n" % os.getpid())
     TMUX = ["tmux", "-L", a.socket] if a.socket else ["tmux"]
     PANE, LOGP = a.pane, os.path.join(".goal", a.slug + ".watchdog.log")
     where = "pane %s%s, idle %g s, poll %g s" % (PANE, " (tmux -L %s)" % a.socket if a.socket else "", a.idle, a.poll)

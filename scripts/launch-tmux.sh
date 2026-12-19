@@ -8,8 +8,8 @@
 # once Claude shows "Goal set:". gate-only and timebox (a .goal/<slug>.start_line and no goal_line): the
 # first message is the start line, started once Claude is working ("esc to interrupt"); then watchdog.py
 # runs beside it in a window named watchdog (-d: Claude's window stays current), types into Claude's pane
-# by its id and logs to .goal/<slug>.watchdog.log. There Claude runs under `set -m`, so tmux names claude,
-# not bash, as the pane's command (the watchdog quits once the pane shows a shell).
+# by its id and logs to .goal/<slug>.watchdog.log. There the pane runs bash -c "set -m; ..." as argv (whatever
+# tmux's default-shell), so tmux names claude, not bash, as the pane's command (the watchdog quits on a shell).
 # MG_TMUX_SOCKET=<name> uses a private tmux server (tmux -L), for tests; MG_WATCHDOG_IDLE_S -> --idle.
 # Exit codes: 0 started · 1 usage · 2 no tmux or claude (new modes: or python3/uv) · 3 session exists
 #             4 waiting at the folder-trust prompt · 5 not confirmed in time · 6 started, no watchdog
@@ -55,8 +55,8 @@ args=(claude --name "$S" --remote-control "$S")
 [ -n "$settings" ] && args+=(--settings "$settings")
 args+=(-- "$goal")
 cmd="$(printf '%q ' "${args[@]}"); echo '[claude exited; shell kept open]'; exec bash"
-[ -z "$wdbin" ] || cmd="set -m; $cmd"   # job control: claude owns the pane's foreground, so tmux names it
-TMUX= LANG=${LANG:-C.UTF-8} "${T[@]}" new-session -d -s "$S" -x 160 -y 45 -c "$PWD" "$cmd" || exit 2
+run=("$cmd"); [ -z "$wdbin" ] || run=(bash -c "set -m; $cmd")   # job control: claude owns the pane's foreground
+TMUX= LANG=${LANG:-C.UTF-8} "${T[@]}" new-session -d -s "$S" -x 160 -y 45 -c "$PWD" "${run[@]}" || exit 2
 [ -z "$wdbin" ] || pane_id=$("${T[@]}" display -p -t "=$S:" '#{pane_id}')
 
 # The /goal line (or the start line) is Claude's first message. Wait for Claude's "Goal set:" (or
@@ -82,7 +82,9 @@ for _ in $(seq 60); do
       if tail -n +$((n + 1)) "$log" 2>/dev/null | grep -q " START "; then
         echo "  watchdog:       window watchdog of $S, watching Claude's pane $pane_id; log $PWD/$log"
       else
-        code=6; echo "  watchdog:       did not start; run it yourself in $PWD: $(printf '%q ' "${wd[@]}")--pane $pane_id"
+        code=6; p=$(cat ".goal/$slug.watchdog.lock" 2>/dev/null)
+        if [ -n "$p" ] && kill -0 "$p" 2>/dev/null; then echo "  watchdog:       not started: another watchdog (pid $p) already runs for $slug"
+        else echo "  watchdog:       did not start; run it yourself in $PWD: $(printf '%q ' "${wd[@]}")--pane $pane_id"; fi
       fi
     fi
     rc=""
