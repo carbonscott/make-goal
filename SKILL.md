@@ -13,7 +13,7 @@ This skill's entire deliverable is four files (three if the user vetoes the clai
 
 So while running this skill, do **not**: create branches or worktrees, edit code, run builds or tests to "make progress", open or review PRs, spawn agents to perform the goal, or otherwise advance the goal itself. Read-only inspection to author a sharper contract is fine (Read, Grep, Glob, read-only Bash). **If the goal is about *this* repo or skill, that is not an exception** — still only author the contract; the work happens later, when the user runs `/goal`.
 
-One narrow exception: if the user explicitly asks you to launch the campaign (Output step 5), run `scripts/launch-tmux.sh`. That starts the user's own `/goal` command in a separate Claude Code session; this session still does no goal work, and it never launches on approval alone.
+One narrow exception: if the user explicitly asks you to launch the campaign (Output step 5), run `scripts/launch-tmux.sh`. That starts the user's own `/goal` command (or, in the other stop modes, its start line) in a separate Claude Code session; this session still does no goal work, and it never launches on approval alone.
 
 One hard gate follows: **never write the `.goal/` files without the user's explicit approval of the drafted contract** (see Output). The page folder is the one exception. Draft, show, stop, wait.
 
@@ -21,7 +21,8 @@ One hard gate follows: **never write the `.goal/` files without the user's expli
 
 `$ARGUMENTS` is a rough goal description — possibly partial, possibly a complete pre-written condition.
 - Parse it once against the interview slots below; mark each slot filled or missing. Ask only for missing slots.
-- Empty `$ARGUMENTS` → all slots missing → full guided interview, opening with: *"What's the goal? Rough is fine — tell me in whatever shape it comes out."* Ask that one question in the conversation; the rounds start from the answer.
+- Empty `$ARGUMENTS` → all slots missing → full guided interview, opening with: *"What's the goal? Rough is fine — tell me in whatever shape it comes out. If it has a time budget (work on it until a set time, then hand over the best version), say so too."* Ask that one question in the conversation; the rounds start from the answer.
+- A time budget, in that answer or in the args (a duration or a clock time), points to timebox mode (see Stop modes).
 - A complete pre-written condition (slots 1–4 all detectable) → skip the interview rounds, wrap it in the contract schema, and go to the draft page. Never skip the draft page, validation, the evaluator dry-run, or the approval gate before writing files.
 
 ## Defaults
@@ -38,6 +39,18 @@ One hard gate follows: **never write the `.goal/` files without the user's expli
 | Delegation guard | on |
 
 Apply automatically; never ask about them during the interview. The draft page shows them as controls (see Output step 1), where the user confirms or changes them as part of approving. A selected cast's own slot defaults replace the first three rows. If the user changes the floor without naming a ceiling, recompute ceiling = 3 × floor.
+
+## Stop modes
+
+`arm-goal.sh` picks the stop mode from the contract's shape; there is no flag. The rest of this file is written for `/goal` mode and holds for the other two except where `references/modes.md` says otherwise. Read that file before drafting a gate-only or timebox contract: it has their contract templates, what replaces the evaluator dry-run, the validation deltas, the start line and the watchdog.
+
+| Mode | Chosen when | What ends it | Window |
+|---|---|---|---|
+| `/goal` (default) | no `timebox` object, and at least one done_when item names no gated judge (the LEDGER digest item names none) | the `/goal` checker judges done_when met, or the bound; an armed gate at its stop limit | 400000 |
+| gate-only | no `timebox` object, and every done_when item names a gated judge; propose it when judges can check every end state | the Stop-hook gate alone: the first stop where every judge passes, or its stop limit | 1000000 |
+| timebox | the contract has a `timebox` object; propose it when the user gives a time budget | the deadline: a watchdog outside the session sends one closing message, then the agent writes its closing | 1000000 |
+
+So an all-gated contract no longer runs under `/goal`; to keep the loop, add an item that names no judge, such as the LEDGER digest item. Propose a new mode on the draft page with a one-line reason, never silently.
 
 ## Goal-cast and delegation guard
 
@@ -190,7 +203,7 @@ Entries the running agent adds as claims land or change — the shape lives in t
 
 ## Evaluator dry-run
 
-Before each draft page:
+Before each draft page (in gate-only and timebox mode, do what `references/modes.md` puts in its place):
 1. Compose two short hypothetical end-of-turn outputs (invented, a few lines each, no tools run): **MET** — the proof text for every done_when item, a printed LEDGER digest whose header shows ≥ floor iterations with each roster line naming a non-empty `new`, plus a cat of the complete claims file with every entry tagged and every verified/inherited entry carrying evidence; **UNMET near-miss** — e.g. proofs present but the digest's header shows one iteration too few, or a roster line's `new` is empty, or one proof missing, or a `verified` claim entry with empty evidence. On a vetoed run, omit the claims cat from MET and compose the ledger near-miss rather than the claims one.
 2. Role-play the /goal evaluator: judge each hypothetical using only its text against the drafted condition. Output met/not-met plus a one-line reason each.
 3. Pass = MET judged met AND UNMET judged not met, with reasons citing the intended items.
@@ -242,7 +255,7 @@ Verdict: **not met** — header reads 3/3 but iteration 3 names no `new`; the pe
 
 ## Validation checklist
 
-Run silently before serving each draft page; fix what you can, and put unresolved gaps on the page:
+Run silently before serving each draft page, with the deltas in `references/modes.md` for a gate-only or timebox contract; fix what you can, and put unresolved gaps on the page:
 - No work toward the goal itself was performed — only the contract was authored (see Scope).
 - done_when contains only checkable end states — no process verbs, no task steps.
 - Every done_when item names a proof that is printable conversation text.
@@ -274,9 +287,12 @@ If the user vetoed the claims file, skip it in steps 1–3, and drop its `cat` f
 2. **Only after that explicit approval:** `mkdir -p .goal`. If `.goal/<slug>.json`, `.goal/<slug>.ledger.json`, `.goal/<slug>.claims.json` OR `.goal/<slug>.goal_cast.md` already exists, never overwrite silently (an existing ledger may hold a run in progress) — ask, naming the file you actually found: *"`<the file that exists>` already exists — overwrite it, or write `<slug>-2` alongside?"* Version with the first free numeric suffix; all the files always share the suffix.
 3. Write all the files from the same slot values in one step, the judge program too if make-goal is writing one. Then arm the checker: run `bash <this skill's directory>/scripts/arm-goal.sh <slug>` from the folder holding `.goal/`. It writes `.goal/<slug>.settings.json` (a SessionStart hook, or one per part when the rule is too long for one, that prints `done_when` and `bound` from disk at session start and after every compaction, and `disableAllHooks: false`, so a project settings file can't turn hooks off) and `.goal/<slug>.goal_line`, rewriting both each time it runs, and prints the start command. Writing these two derived files is part of this step, not a separate approval. For a gated contract (see Judge gate), it also adds the Stop hook to the settings file and one passage (two sentences) to the `/goal` line, saying a JUDGE-GATE printout counts as the judge's output and the agent's own text never does; on stderr it names each gated command, each judge command left to `/goal`, and each pinned file, and warns when `judge_gate.py state` fails in this folder (no git repository, or no commit yet) and when a gated command names no file that exists (write the judge first, then re-arm). It reads `MG_GATE_TIMEOUT_S` (seconds per gate run of a judge, default 120) at this point. It exits 1 and arms nothing when a gated contract cannot be gated (neither `python3` nor `uv`, or an `MG_GATE_TIMEOUT_S` that is not a positive whole number); relay its message, and do not edit the contract to get around it. When it warns that it could not read the judge commands (a `jq` without regex support, and no Python or a failing `judge_gate.py judges`), the contract is armed without the gate: tell the user.
    The settings file also sets `autoCompactWindow`, 400000 tokens by default. The `/goal` checker sees only the recent part of a long session, so the printout from its start can drop out of view; a compaction re-fires the SessionStart hook, which prints the rule again. Because the file is passed with `--settings`, this window overrides one the user's own settings give a model (such as one `/autocompact` saved), in the armed session only. `arm-goal.sh` reads `MG_COMPACT_WINDOW` at this point: a whole number of tokens, at least 100000; raise it when the checker can see more of a session. Any other value makes it exit 1 and write nothing; relay its message. When it warns that `CLAUDE_CODE_AUTO_COMPACT_WINDOW` is set, tell the user to unset it, or remove it from the settings file's `env` it comes from, before starting the session: set then, it replaces the armed window. When it warns that `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE` is set, tell the user it keeps the window but can make the session compact sooner. When it warns that the window is above 9007199254740991, tell the user Claude Code ignores it, and re-arm with a smaller `MG_COMPACT_WINDOW`.
+   In gate-only and timebox mode (see Stop modes), first copy `scripts/judge_ledger.py` to `.goal/<slug>.judges/judge-ledger.py` when the contract names it; `arm-goal.sh` then writes `.goal/<slug>.start_line` in place of the goal line, sets a 1000000 window, arms no Stop hook for a timebox, and prints a start command with no `/goal` line.
 4. Finish by printing the start command `arm-goal.sh` printed, verbatim — you cannot set the goal yourself. It has this shape, with the contract's real pin:
    `claude --settings .goal/<slug>.settings.json "/goal work until all done_when conditions are met, as stated by the CONTRACT-HOOK printout with sha256 <pin> in this conversation. …"`
    Tell the user to run it from a terminal in this folder: it starts a fresh session with the hook armed, which replaces `/clear`. The `/goal` line typed into a session started without `--settings` finds no printout and can never be judged met. Then offer one line: *"Or say **launch** and I'll start it in tmux session `goal-<slug>` with Remote Control on (add a permission mode, e.g. **launch auto**, to skip prompts)."*
+   In gate-only and timebox mode the command has the shape `claude --settings .goal/<slug>.settings.json "<start line>"`, which runs no `/goal` command; recommend **launch**, since only `launch-tmux.sh` starts the watchdog, and tell the user what `references/modes.md` lists under What to tell the user.
 5. **Launch, only when asked.** "launch", "write it and launch", or similar, in the user's own words, is the request; approval alone never is, and neither is any choice on a page. If it came with the approval, write the files first. Then run `bash <this skill's directory>/scripts/launch-tmux.sh <slug> [permission-mode]` from the folder holding `.goal/`, and relay its output verbatim. The launcher uses the armed line and passes `--settings` itself. On exit 0, the campaign is running in a fresh session, which replaces `/clear`; tell the user how to attach. Without a permission mode, the session uses the user's default mode from their settings; do not describe what it will or won't ask unless you checked that setting. On any other exit, the script prints why and the plain command to run instead; pass that on and do not retry or work around it. Never answer the folder-trust prompt for the user (exit 4).
+   For a start line (gate-only or timebox), the launcher sends it as the first message, waits until the session is working, then starts the watchdog in a background window named `watchdog` in the same tmux session; tell the user that window and its log, `.goal/<slug>.watchdog.log`.
 
 $ARGUMENTS
