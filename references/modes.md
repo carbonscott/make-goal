@@ -100,7 +100,7 @@ Without `/goal`, nothing wakes a session that has ended its turn. `scripts/watch
 
 **When it runs.** Only when the campaign is started with `launch-tmux.sh`. For a start line, the launcher sends it, waits until the pane shows the session working, then starts the watchdog in a background window named `watchdog` in the same tmux session, so attaching still shows Claude. A session started with the plain command has no watchdog; start one by hand.
 
-**Idle.** Busy means the pane shows "esc to interrupt". The watchdog never types before it has seen the session busy once. Idle means: not busy on every poll for `--idle` seconds in a row, the input line "❯" visible, and no dialog on screen.
+**Idle.** Busy means the pane shows "esc to interrupt". The watchdog never types before it has seen the session busy once, or was told with `--started` that the session already works (`launch-tmux.sh` passes it, since it starts the watchdog only then, and a short first turn can end before the watchdog's first look). Idle means: not busy on every poll for `--idle` seconds in a row, the input line "❯" visible, and no dialog on screen.
 
 **It types only at an idle prompt, never into a dialog.** It does not type while the pane shows a numbered menu, "Do you want", "trust this folder" or "esc to cancel". Before each send it checks that the pane still runs Claude: if the pane is gone or runs a shell, it logs QUIET and exits. It types in two steps: the first word alone, which must appear on the "❯" line, then the rest and Enter. If the first word does not appear, it clears the line, logs SKIP and tries again on a later poll.
 
@@ -123,10 +123,10 @@ Then it logs QUIET and exits.
 **Command and flags,** run from the folder holding `.goal/`:
 
 ```
-python3 -I <this skill's directory>/scripts/watchdog.py <slug> --pane <pane id> [--socket NAME] [--idle S] [--poll S] [--close-wait S]
+python3 -I <this skill's directory>/scripts/watchdog.py <slug> --pane <pane id> [--started] [--socket NAME] [--idle S] [--poll S] [--close-wait S]
 ```
 
-- `--pane`: the tmux pane id of the Claude session, such as `%3`.
+- `--pane`: the tmux pane id of the Claude session, such as `%3`. `--started`: the session has already been seen working; pass it when you start the watchdog by hand beside a running session.
 - `--idle`: seconds idle before a nudge; default `MG_WATCHDOG_IDLE_S`, else 300. `launch-tmux.sh` passes `MG_WATCHDOG_IDLE_S` on when it is set.
 - `--poll`: seconds between screen reads, default 5. `--close-wait`: seconds the CLOSE waits for an idle moment before it types anyway, default 600.
 - `--socket`: a private tmux server (`tmux -L NAME`); `launch-tmux.sh` passes `MG_TMUX_SOCKET` on when it is set.
