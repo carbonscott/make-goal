@@ -17,6 +17,8 @@
 # contract, a rule that now splits into another N, contract_parts.py failed, or neither python3 nor uv)
 # prints a not-met notice instead. Each event prints exactly one "Running agent:" line (part N's in
 # every outcome, or the single hook's) pointing the agent back to its contract and cast.
+# A timebox contract (a "timebox" object; arm-goal.sh never splits one) prints {timebox, done_when, bound},
+# null keys left out, then a TIMEBOX line with the time left until target_by and the deadline.
 # MG_HOOK_LOG=<file> appends one line per call, for tests.
 set -u
 contract=${1:-}; pin=${2:-}; part=${3:-}; parts=${4:-}
@@ -61,7 +63,15 @@ if [ -n "$part" ]; then
   [ "$part" = "$parts" ] && echo "$pointer"
   exit 0
 fi
-if [ "$now" = "$pin" ]; then
+if [ "$now" = "$pin" ] && jq -e '.timebox | type == "object"' "$contract" >/dev/null 2>&1; then
+  echo "CONTRACT-HOOK ($src) — verbatim from $rel (sha256 $pin), read from disk by a Claude Code SessionStart hook, not by the assistant. This printout is the authoritative statement of the goal's stopping rule: $(jq -c '{timebox, done_when, bound} | with_entries(select(.value != null))' "$contract")"
+  jq -r '(now | floor) as $now | .timebox as $t
+    | def left: (fromdateiso8601 - $now) as $d | (if $d < 0 then -$d else $d end) as $a | "\($a / 3600 | floor)h \($a % 3600 / 60 | floor)m"
+        | if $d > 0 then . + " left" else "passed " + . + " ago, no time left" end;
+    "TIMEBOX: deadline \($t.deadline), now \($now | todateiso8601): \($t.deadline | left); target_by \($t.target_by): \($t.target_by | left); deliverable \($t.deliverable)"' "$contract" 2>/dev/null ||
+    echo "TIMEBOX: the time left could not be computed (jq failed on $rel's timebox); read the deadline from the JSON above"
+  log "printed timebox sha=$pin"
+elif [ "$now" = "$pin" ]; then
   echo "CONTRACT-HOOK ($src) — verbatim from $rel (sha256 $pin), read from disk by a Claude Code SessionStart hook, not by the assistant. This printout is the authoritative statement of the goal's stopping rule: $(jq -c '{done_when, bound}' "$contract")"
   log "printed sha=$pin"
 else
