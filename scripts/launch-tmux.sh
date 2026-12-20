@@ -11,6 +11,7 @@
 # by its id and logs to .goal/<slug>.watchdog.log. There the pane runs bash -c "set -m; ..." as argv (whatever
 # tmux's default-shell), so tmux names claude, not bash, as the pane's command (the watchdog quits on a shell).
 # MG_TMUX_SOCKET=<name> uses a private tmux server (tmux -L), for tests; MG_WATCHDOG_IDLE_S -> --idle.
+# Claude Code's folder-trust prompt is answered with Yes, once; MG_TRUST=ask leaves it to the user (exit 4).
 # Exit codes: 0 started · 1 usage · 2 no tmux or claude (new modes: or python3/uv) · 3 session exists
 #             4 waiting at the folder-trust prompt · 5 not confirmed in time · 6 started, no watchdog
 set -u
@@ -60,11 +61,25 @@ TMUX= LANG=${LANG:-C.UTF-8} "${T[@]}" new-session -d -s "$S" -x 160 -y 45 -c "$P
 [ -z "$wdbin" ] || pane_id=$("${T[@]}" display -p -t "=$S:" '#{pane_id}')
 
 # The /goal line (or the start line) is Claude's first message. Wait for Claude's "Goal set:" (or
-# "esc to interrupt"), or report the folder-trust prompt, which this script never answers.
+# "esc to interrupt"). The folder-trust prompt comes first in a folder Claude Code has not seen: its
+# cursor starts on "No, exit", so move down, press Enter only once the cursor is seen on Yes, and go on
+# waiting. With MG_TRUST=ask, or when that does not clear the prompt, report it and leave it to the user.
+trusted=""
 for _ in $(seq 60); do
   sleep 1
   pane=$("${T[@]}" capture-pane -p -t "=$S:" 2>/dev/null) || break
   if grep -q "Yes, I trust this folder" <<<"$pane"; then
+    if [ "${MG_TRUST:-yes}" != ask ] && [ -z "$trusted" ]; then
+      trusted=1; "${T[@]}" send-keys -t "=$S:" Down; sleep 0.5
+      if "${T[@]}" capture-pane -p -t "=$S:" 2>/dev/null | grep -q "❯ *Yes, I trust this folder"; then
+        "${T[@]}" send-keys -t "=$S:" Enter
+        echo "Answered Claude Code's folder-trust prompt for $PWD with Yes (MG_TRUST=ask leaves it to you)."
+        for _ in $(seq 20); do
+          sleep 0.5; "${T[@]}" capture-pane -p -t "=$S:" 2>/dev/null | grep -q "Yes, I trust this folder" || break
+        done
+        continue
+      fi
+    fi
     echo "$S is waiting at Claude Code's folder-trust prompt for $PWD."
     echo "Attach (${T[*]} attach -t $S) and choose whether to trust it;"
     echo "if you trust it, the campaign starts on its own."
