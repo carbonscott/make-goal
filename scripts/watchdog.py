@@ -15,11 +15,11 @@ Waking. On SessionStart, UserPromptSubmit and Stop up to three calls per Claude 
 two standbys (each holds its byte of .goal/<slug>.watchdog.lock, or of a file in the temp folder where .goal is on a file
 system without locks; the others exit 0 at once). The watcher wakes the session by writing one message to stderr and
 exiting 2, which asyncRewake hands to Claude. A standby then takes over, so a lost wake is noticed and sent again,
-and the next hook events start new standbys. The last process never repeats a nudge: it stays for the CLOSE. While a
+and the next hook events start new standbys. In a timebox the last process never repeats a nudge: it stays for the CLOSE. While a
 turn runs or a menu is open, Claude Code itself holds the message and delivers it as soon as it can.
 
 When it sends. No doubt lasts forever: a signal that goes missing costs one late or extra message, never silence.
-  idle      no turn is open, and --idle s have passed since the last sign of work: the later of the last event and
+  idle      no turn is open, and MG_WATCHDOG_IDLE_S have passed since the last sign of work: the later of the last event and
             the newest assistant or user entry in the session's transcript (another Stop hook may have blocked the
             stop, so that work went on). An unreadable transcript counts as no sign.
   stale     a turn is open, but there has been no sign of work for MG_WATCHDOG_STALE_S (its end was missed?).
