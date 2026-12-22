@@ -32,6 +32,8 @@ if [ ! -f ".goal/$slug.goal_line" ] && [ -f ".goal/$slug.start_line" ]; then   #
   grep -q "watchdog.py" "$settings" 2>/dev/null ||
     { echo ".goal/$slug.settings.json is missing or has no watchdog hooks: re-run arm-goal.sh $slug" >&2; exit 1; }
   goal=$(cat ".goal/$slug.start_line"); wd=1; before=$(cat "$turns" 2>/dev/null | wc -l)
+  # env -u: tmux would hand on a value from the environment its server was first started in.
+  for v in MG_WATCHDOG_IDLE_S MG_WATCHDOG_STALE_S MG_WATCHDOG_CLOSE_WAIT_S; do envs+=(-u "$v"); done
   for v in MG_WATCHDOG_IDLE_S MG_WATCHDOG_STALE_S MG_WATCHDOG_CLOSE_WAIT_S; do [ -z "${!v:-}" ] || envs+=("$v=${!v}"); done
   fallback() { echo "Start it yourself instead: in $PWD run"; echo "  claude --settings $settings \"$goal\""; }
 fi
@@ -69,8 +71,11 @@ for _ in $(seq 60); do
   pane=$("${T[@]}" capture-pane -p -t "=$S:" 2>/dev/null) || break
   if grep -q "Yes, I trust this folder" <<<"$pane"; then
     if [ "${MG_TRUST:-yes}" != ask ] && [ -z "$trusted" ]; then
-      trusted=1; "${T[@]}" send-keys -t "=$S:" Down; sleep 0.5
-      if "${T[@]}" capture-pane -p -t "=$S:" 2>/dev/null | grep -q "❯ *Yes, I trust this folder"; then
+      trusted=1; "${T[@]}" send-keys -t "=$S:" Down; yes=""
+      for _ in $(seq 20); do   # a busy machine can take seconds to redraw
+        sleep 0.5; "${T[@]}" capture-pane -p -t "=$S:" 2>/dev/null | grep -q "❯ *Yes, I trust this folder" && { yes=1; break; }
+      done
+      if [ -n "$yes" ]; then
         "${T[@]}" send-keys -t "=$S:" Enter
         echo "Answered Claude Code's folder-trust prompt for $PWD with Yes (MG_TRUST=ask leaves it to you)."
         for _ in $(seq 20); do

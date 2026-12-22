@@ -220,15 +220,15 @@ fi
 if [ "$mode" != goal ]; then
   # The watchdog's hooks. exec: its parent must be Claude Code itself, whose exit it watches for. The timeout, in
   # seconds, stays under the 2^31 ms a timer can hold; a new watcher follows a timed-out one.
-  wd="exec $(printf '%q' "$py") -I $(printf '%q' "$here/watchdog.py") $(printf '%q' "$PWD/.goal/$slug")"
+  wake=""; wd="exec $(printf '%q' "$py") -I $(printf '%q' "$here/watchdog.py") $(printf '%q' "$PWD/.goal/$slug")"
   [ "$mode" != timebox ] || wake=" --timebox $(jq -r '.timebox | {deadline, target_by, deliverable} | tojson | @sh' "$contract")"
   v=$(claude --version 2>/dev/null | sed -n '1s/^\([0-9][0-9.]*\).*/\1/p')
   ends='["StopFailure","Interrupt"]'
   if [ -n "$v" ] && [ "$(printf '%s\n' 2.1.335 "$v" | sort -t. -k1,1n -k2,2n -k3,3n | head -n 1)" != 2.1.335 ]; then
     ends='["StopFailure"]'
-    echo "arm-goal.sh: warning: Claude Code $v has no Interrupt hook (2.1.335 has), so after a turn stopped with Esc the watchdog waits MG_WATCHDOG_STALE_S (an hour), not MG_WATCHDOG_IDLE_S, before it nudges" >&2
+    echo "arm-goal.sh: warning: Claude Code $v has no Interrupt hook (2.1.335 has), so a turn stopped with Esc counts as still open: until you write, the watchdog nudges only every MG_WATCHDOG_STALE_S (an hour)" >&2
   fi
-  settings=$(jq --arg wake "$wd${wake:-}" --arg rec "$wd --record" --argjson ends "$ends" '
+  settings=$(jq --arg wake "$wd$wake" --arg rec "$wd --record" --argjson ends "$ends" '
     {hooks: [{type: "command", command: $wake, asyncRewake: true, timeout: 2000000}]} as $w
     | reduce ("SessionStart", "UserPromptSubmit", "Stop") as $e (.; .hooks[$e] += [$w])
     | reduce $ends[] as $e (.; .hooks[$e] += [{hooks: [{type: "command", command: $rec, timeout: 10}]}])' ".goal/$slug.settings.json") || exit 1

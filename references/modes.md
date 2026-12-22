@@ -108,9 +108,11 @@ Without `/goal`, nothing wakes a session that has ended its turn. `scripts/watch
 
 **Busy and idle** come from Claude Code's hooks, each recorded in `.goal/<slug>.turns.jsonl`. `UserPromptSubmit` opens a turn; Claude Code fires it for typed prompts and also for background-task notices, messages from other sessions and the watchdog's own wakes. `Stop`, `StopFailure` (an API error) and `Interrupt` (Esc) end it. Idle means: no turn is open, and neither a hook event nor an entry in the session's transcript for `MG_WATCHDOG_IDLE_S` seconds. (The transcript counts because another Stop hook may have blocked the stop, so that work went on.)
 
-**Waking** uses `asyncRewake`: on `SessionStart`, `UserPromptSubmit` and `Stop` a watcher process stays on in the background, and when it exits with code 2 Claude Code hands its message to the agent as hook feedback, in a new turn. While a turn runs or a menu is open, Claude Code holds the message and delivers it as soon as it can. A second process stands by and takes over when the first one sends or dies.
+**Waking** uses `asyncRewake`: on `SessionStart`, `UserPromptSubmit` and `Stop` a watcher process stays on in the background, and when it exits with code 2 Claude Code hands its message to the agent as hook feedback, in a new turn. While a turn runs or a menu is open, Claude Code holds the message and delivers it as soon as it can. Two more processes stand by, and one takes over when the first one sends or dies.
 
-**No doubt lasts forever.** Each signal can go missing, and then costs one late or extra message, never silence. A turn with no sign of work for `MG_WATCHDOG_STALE_S` seconds gets a message, in case its end was missed. A message that no turn answers is sent again after the same time.
+**No doubt lasts forever.** Each signal can go missing, and then costs one late or extra message, never silence. A turn with no sign of work for `MG_WATCHDOG_STALE_S` seconds gets a message, in case its end was missed. A message that no turn answers is sent again after the same time (the last process left never repeats a nudge: it stays for the closing message).
+
+**After Esc** the session is stopped by the user, and Claude Code itself tells the agent not to go on with the stopped work until the user writes again. The watchdog respects that: until the user's next message it nudges only every `MG_WATCHDOG_STALE_S` seconds. The closing message still comes at the deadline.
 
 **Timebox.** Before the deadline, an idle session gets one NUDGE per idle stretch (a stretch ends when a turn starts), and none in the last minute:
 
@@ -120,9 +122,9 @@ At the deadline it sends one CLOSE: at once when no turn is open, else once `MG_
 
 > TIMEBOX-WATCHDOG <now>: the deadline <deadline> has passed. Stop new work, leave <deliverable> in its best state, run your sealed test once more, then write your closing (what you delivered, the sealed test's result, what is left) and end your turn.
 
-When a turn has opened with that message, it logs QUIET and ends. The times are the ones armed: an edit of the contract does not move the deadline.
+When the turn that opened with it has ended, it logs QUIET and ends; if an API error ended that turn, it sends the message again after `MG_WATCHDOG_IDLE_S`. The times are the ones armed: an edit of the contract does not move the deadline.
 
-**Gate-only.** It reads the gate's log, `.goal/<slug>.gate.jsonl`. Once the latest row of this session is `allow` or `allow-ceiling`, the gate has ended the session: it logs QUIET and ends. Until then, a session that went idle anyway (Claude Code overrode a run of blocks, an API error or Esc ended the turn, or a stop got through without the gate) gets one NUDGE per idle stretch:
+**Gate-only.** It reads the gate's log, `.goal/<slug>.gate.jsonl`. Once this session's latest row is `allow` or `allow-ceiling`, the gate has ended the session: it logs QUIET and ends. After a `block` row the turn counts as open while the transcript shows that work went on. Until then, a session that went idle anyway (Claude Code overrode a run of blocks, an API error or Esc ended the turn, or a stop got through without the gate) gets one NUDGE per idle stretch:
 
 > GATE-WATCHDOG <now>: You are idle, but the Stop-hook gate has not let the session end. Continue toward done_when in .goal/<slug>.json, and end your turn when every judge passes.
 
@@ -133,10 +135,10 @@ When a turn has opened with that message, it logs QUIET and ends. The times are 
 | Variable | Default | Meaning |
 |---|---|---|
 | `MG_WATCHDOG_IDLE_S` | 300 | how long idle before a nudge |
-| `MG_WATCHDOG_STALE_S` | 3600 | how long an open turn with no sign of work, or an unanswered message, may last before it sends (again) |
+| `MG_WATCHDOG_STALE_S` | 3600 | how long an open turn with no sign of work, an unanswered message, or a session stopped with Esc may last before it sends (again) |
 | `MG_WATCHDOG_CLOSE_WAIT_S` | 600 | how long the CLOSE waits for a running turn to end |
 
-**Limits.** A menu or a permission dialog left open holds the message until someone closes it: the watchdog never answers one. The `Interrupt` hook needs Claude Code 2.1.335; with an older one `arm-goal.sh` leaves it out and warns, and a session stopped with Esc is nudged after `MG_WATCHDOG_STALE_S`. A session armed by an older make-goal has none of these hooks, and `launch-tmux.sh` refuses it: re-arm first.
+**Limits.** A menu or a permission dialog left open holds the message until someone closes it: the watchdog never answers one. The `Interrupt` hook needs Claude Code 2.1.335; with an older one `arm-goal.sh` leaves it out and warns, and a turn stopped with Esc counts as open. A session armed by an older make-goal has none of these hooks, and `launch-tmux.sh` refuses it: re-arm first.
 
 ## What to tell the user
 
