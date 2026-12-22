@@ -22,9 +22,12 @@
 # gated judge (see Judge gate) -> gate-only; else /goal, as described here. gate-only and timebox run without
 # /goal: they write .goal/<slug>.start_line (the first message; a stale goal_line is deleted, and /goal mode
 # deletes a stale start_line) and print claude --settings ... "<start line>". gate-only passes --mode gate-only
-# to the gate. timebox arms no Stop hook (judge phrases are ignored), needs timebox.deadline and .target_by
+# to the gate. Both arm watchdog.py: on SessionStart, UserPromptSubmit and Stop with asyncRewake, so it can wake an
+# idle session, and on StopFailure and Interrupt to record that a turn ended (Interrupt only when the claude on PATH
+# is 2.1.335 or later: an older one stops at a warning about an event it does not know). It needs python3 or uv, and
+# a timebox is copied into its command here, so a later edit of the contract does not move the deadline. timebox arms no Stop hook (judge phrases are ignored), needs timebox.deadline and .target_by
 # (UTC, YYYY-MM-DDTHH:MM:SSZ, target_by not after the deadline; a past deadline only warns) and a non-empty
-# .deliverable, and must fit one hook. launch-tmux.sh starts the watchdog beside either.
+# .deliverable, and must fit one hook.
 #
 # Compaction window: the settings file also sets a top-level autoCompactWindow, 400000 tokens (1000000 in
 # gate-only and timebox) unless
@@ -58,7 +61,8 @@
 # Exit codes: 0 armed · 1 usage, no contract, a malformed timebox, a timebox rule too long for one hook, a start
 #             line that would hold ", ` or $ (from the slug), MG_COMPACT_WINDOW not a whole number of at least 100000,
 #             or a rule too long for one hook that could not be split
-#             (neither python3 nor uv, or contract_parts.py failed), or a gated contract that could not
+#             (neither python3 nor uv, or contract_parts.py failed), or gate-only or timebox with neither
+#             python3 nor uv (the watchdog), or a gated contract that could not
 #             be gated (neither python3 nor uv, MG_GATE_TIMEOUT_S not a positive whole number, or
 #             judge_gate.py hook-command failed)
 set -u
@@ -139,6 +143,10 @@ gated=$(jq -c 'map(select((contains("<") or contains(">")) | not))' <<<"$judges"
 # gate-only: every done_when item names at least one gated judge command.
 [ "$mode" = goal ] && jq -e 'length > 0 and all(.[]; any(.[]; (contains("<") or contains(">")) | not))' <<<"$items" >/dev/null &&
   { mode=gate-only; mode_args="--mode gate-only"; }
+if [ "$mode" != goal ]; then
+  find_py
+  [ -n "$py" ] || { echo "arm-goal.sh: $mode mode needs python3 or uv, for its watchdog; not armed" >&2; exit 1; }
+fi
 [ -n "${MG_COMPACT_WINDOW+set}" ] || [ "$mode" = goal ] || window=1000000
 stop=""
 if [ "$gated" != "[]" ]; then
@@ -169,7 +177,7 @@ cmd="bash $(printf '%q' "$here/contract-hook.sh") $(printf '%q' "$PWD/$contract"
 # gate-only and timebox: the first message, typed without /goal.
 case $mode in
   gate-only) start="Work until every done_when item in @$contract is met, as stated by the CONTRACT-HOOK printout with sha256 $pin in this conversation. No goal checker runs in this session: make-goal's Stop-hook gate alone decides when you may stop. At each stop it runs the judge commands named in done_when, blocks the stop while one fails, and lets the session end at the first stop where all pass, or at stop $limit, its stop limit, even if one still fails. Read your contract and cast first." ;;
-  timebox) start="Work on the timeboxed goal in @$contract, as stated by the CONTRACT-HOOK printout with sha256 $pin in this conversation, until its deadline $deadline. No goal checker and no gate end this session: the deadline does. Follow the contract's run text: set your own target and a sealed test by $target_by, and keep the deliverable current. A watchdog outside this session messages you when you go idle before the deadline, and once at the deadline; after that closing message, write your closing and stop. Read your contract and cast first." ;;
+  timebox) start="Work on the timeboxed goal in @$contract, as stated by the CONTRACT-HOOK printout with sha256 $pin in this conversation, until its deadline $deadline. No goal checker and no gate end this session: the deadline does. Follow the contract's run text: set your own target and a sealed test by $target_by, and keep the deliverable current. Messages that start with TIMEBOX-WATCHDOG, delivered as hook feedback, come from make-goal's watchdog: one when you go idle before the deadline, and one at the deadline; after that closing message, write your closing and stop. Read your contract and cast first." ;;
 esac
 case $mode:${start:-} in goal:*) ;; *'"'*|*'`'*|*'$'*)
   echo "arm-goal.sh: the $mode start line would hold a double quote, a backtick or a \$, from the slug '$slug', and break the printed command: give the contract a slug of letters, digits and hyphens; not armed" >&2; exit 1 ;;
@@ -209,11 +217,29 @@ if [ -n "$stop" ]; then
   jq -r '.unpinned[] | "arm-goal.sh: warning: gated command \(.) names no file that exists now, so nothing is pinned for it; write the judge before arming, then re-arm"' <<<"$hook" >&2
   [ -z "${no_state:-}" ] || echo "$no_state" >&2
 fi
+if [ "$mode" != goal ]; then
+  # The watchdog's hooks. exec: its parent must be Claude Code itself, whose exit it watches for. The timeout, in
+  # seconds, stays under the 2^31 ms a timer can hold; a new watcher follows a timed-out one.
+  wd="exec $(printf '%q' "$py") -I $(printf '%q' "$here/watchdog.py") $(printf '%q' "$PWD/.goal/$slug")"
+  [ "$mode" != timebox ] || wake=" --timebox $(jq -r '.timebox | {deadline, target_by, deliverable} | tojson | @sh' "$contract")"
+  v=$(claude --version 2>/dev/null | sed -n '1s/^\([0-9][0-9.]*\).*/\1/p')
+  ends='["StopFailure","Interrupt"]'
+  if [ -n "$v" ] && [ "$(printf '%s\n' 2.1.335 "$v" | sort -t. -k1,1n -k2,2n -k3,3n | head -n 1)" != 2.1.335 ]; then
+    ends='["StopFailure"]'
+    echo "arm-goal.sh: warning: Claude Code $v has no Interrupt hook (2.1.335 has), so after a turn stopped with Esc the watchdog waits MG_WATCHDOG_STALE_S (an hour), not MG_WATCHDOG_IDLE_S, before it nudges" >&2
+  fi
+  settings=$(jq --arg wake "$wd${wake:-}" --arg rec "$wd --record" --argjson ends "$ends" '
+    {hooks: [{type: "command", command: $wake, asyncRewake: true, timeout: 2000000}]} as $w
+    | reduce ("SessionStart", "UserPromptSubmit", "Stop") as $e (.; .hooks[$e] += [$w])
+    | reduce $ends[] as $e (.; .hooks[$e] += [{hooks: [{type: "command", command: $rec, timeout: 10}]}])' ".goal/$slug.settings.json") || exit 1
+  printf '%s\n' "$settings" > ".goal/$slug.settings.json"
+  echo "armed $slug: watchdog hooks wake the session when it goes idle$([ "$mode" != timebox ] || echo ", and at the deadline"); log .goal/$slug.watchdog.log" >&2
+fi
 if [ "$mode" = goal ]; then
   jq -r '.[] | select(contains("<") or contains(">")) | "arm-goal.sh: judge command left to /goal (it holds a placeholder): \(.)"' <<<"$judges" >&2
 else
   jq -r '.[] | select(contains("<") or contains(">")) | "arm-goal.sh: warning: judge command not gated (it holds a placeholder), and no goal checker runs in this mode, so nothing checks it: \(.)"' <<<"$judges" >&2
-  echo "armed $slug: mode $mode: no /goal; the session starts with the line in .goal/$slug.start_line. Start it with launch-tmux.sh, so the watchdog runs beside it" >&2
+  echo "armed $slug: mode $mode: no /goal; the session starts with the line in .goal/$slug.start_line" >&2
 fi
 [ "$mode" != gate-only ] ||
   echo "arm-goal.sh: gate-only: every done_when item names a gated judge, so the contract runs without the goal loop and the Stop-hook gate alone ends it (to keep the loop, add an item that names no judge, such as the LEDGER digest item)" >&2

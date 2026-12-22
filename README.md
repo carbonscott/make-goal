@@ -101,7 +101,7 @@ If every command passes from the record or the log, the stop goes through and th
 "timebox": {"deadline": "2026-12-19T21:00:00Z", "target_by": "2026-12-19T20:40:00Z", "deliverable": "report.md"}
 ```
 
-An all-gated contract that ran under `/goal` before now runs gate-only, and `arm-goal.sh` says so on stderr; to keep `/goal`, add an item that names no judge, such as the LEDGER digest item. Start either new mode with **launch**: only `launch-tmux.sh` runs the watchdog, [`scripts/watchdog.py`](scripts/watchdog.py), in a window named `watchdog` beside the session. When the session sits idle at its prompt, it types a nudge (and, in timebox mode, one closing message at the deadline), never into a dialog, and logs each one to `.goal/<slug>.watchdog.log`. Contract templates, the start lines, the gate's gate-only messages and the watchdog's flags are in [`references/modes.md`](references/modes.md).
+An all-gated contract that ran under `/goal` before now runs gate-only, and `arm-goal.sh` says so on stderr; to keep `/goal`, add an item that names no judge, such as the LEDGER digest item. Both new modes arm a watchdog, [`scripts/watchdog.py`](scripts/watchdog.py), as hooks of the session. Claude Code's hooks tell it when each turn starts and ends; when the session goes idle it wakes it with a nudge (and, in timebox mode, with one closing message at the deadline), and logs each one to `.goal/<slug>.watchdog.log`. It never reads or types on the screen, so a narrow window, an open menu or a draft in the input box cannot silence it, and it runs however you start the session, in tmux or not. Contract templates, the start lines, the gate's gate-only messages and the watchdog's settings are in [`references/modes.md`](references/modes.md).
 
 ## Install
 
