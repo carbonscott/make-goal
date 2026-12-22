@@ -14,7 +14,7 @@ A contract make-goal writes for `/goal` ends with the LEDGER digest item, which 
 
 | | `/goal` | gate-only | timebox |
 |---|---|---|---|
-| Hooks | SessionStart; the gate's Stop hook when an item is gated | SessionStart; the gate's Stop hook, with `--mode gate-only` | SessionStart only; judge phrases are not gated (stderr says so) |
+| Hooks | SessionStart; the gate's Stop hook when an item is gated | SessionStart; the gate's Stop hook, with `--mode gate-only`; the watchdog's hooks | SessionStart; the watchdog's hooks; judge phrases are not gated (stderr says so) |
 | First message | `/goal` + `.goal/<slug>.goal_line` | `.goal/<slug>.start_line`, as it is | `.goal/<slug>.start_line`, as it is |
 | Window | 400000 | 1000000 | 1000000 |
 
@@ -94,7 +94,7 @@ A time already past reads `passed <H>h <M>m ago, no time left`. The TUI does not
 
 **The start line**, with the contract's pin and times filled in:
 
-> Work on the timeboxed goal in @.goal/<slug>.json, as stated by the CONTRACT-HOOK printout with sha256 <pin> in this conversation, until its deadline <deadline>. No goal checker and no gate end this session: the deadline does. Follow the contract's run text: set your own target and a sealed test by <target_by>, and keep the deliverable current. A watchdog outside this session messages you when you go idle before the deadline, and once at the deadline; after that closing message, write your closing and stop. Read your contract and cast first.
+> Work on the timeboxed goal in @.goal/<slug>.json, as stated by the CONTRACT-HOOK printout with sha256 <pin> in this conversation, until its deadline <deadline>. No goal checker and no gate end this session: the deadline does. Follow the contract's run text: set your own target and a sealed test by <target_by>, and keep the deliverable current. Messages that start with TIMEBOX-WATCHDOG, delivered as hook feedback, come from make-goal's watchdog: one when you go idle before the deadline, and one at the deadline; after that closing message, write your closing and stop. Read your contract and cast first.
 
 **In place of the evaluator dry-run,** check the timebox: both times in the exact format, `target_by` not after the deadline, the deadline in the future, the deliverable one file, and every step of the protocol in `run`. Show the times in UTC, and the time left, on the draft page.
 
@@ -102,52 +102,51 @@ A time already past reads `passed <H>h <M>m ago, no time left`. The TUI does not
 
 ## The watchdog
 
-Without `/goal`, nothing wakes a session that has ended its turn. `scripts/watchdog.py`, shared by both new modes, watches the Claude Code pane in tmux and, when the session sits idle at its prompt, types one message into it.
+Without `/goal`, nothing wakes a session that has ended its turn. `scripts/watchdog.py`, shared by both new modes, does. It runs as hooks of the session itself, which `arm-goal.sh` puts in the settings file, so it runs however the session is started: by `launch-tmux.sh`, by the plain command, in tmux or not.
 
-**When it runs.** Only when the campaign is started with `launch-tmux.sh`. For a start line, the launcher sends it, waits until the pane shows the session working, then starts the watchdog in a background window named `watchdog` in the same tmux session, so attaching still shows Claude. A session started with the plain command has no watchdog; start one by hand.
+**It never reads or types on the screen.** What the session looks like cannot hide it from the watchdog: a narrow window, the transcript view, an open menu, a draft in the input box, a new Claude Code release.
 
-**Idle.** Busy means the pane shows "esc to interrupt". The watchdog never types before it has seen the session busy once, or was told with `--started` that the session already works (`launch-tmux.sh` passes it, since it starts the watchdog only then, and a short first turn can end before the watchdog's first look). Idle means: not busy on every poll for `--idle` seconds in a row, the input line "❯" visible, and no dialog on screen.
+**Busy and idle** come from Claude Code's hooks, each recorded in `.goal/<slug>.turns.jsonl`. `UserPromptSubmit` opens a turn; Claude Code fires it for typed prompts and also for background-task notices, messages from other sessions and the watchdog's own wakes. `Stop`, `StopFailure` (an API error) and `Interrupt` (Esc) end it. Idle means: no turn is open, and neither a hook event nor an entry in the session's transcript for `MG_WATCHDOG_IDLE_S` seconds. (The transcript counts because another Stop hook may have blocked the stop, so that work went on.)
 
-**It types only at an idle prompt, never into a dialog.** It does not type while a numbered menu, "Do you want", "trust this folder" or "esc to cancel" shows in or below the input box (or anywhere on screen when no input box is visible: a dialog takes the box's place). A pane left in tmux copy mode is put back first. Before each send it checks that the pane still runs Claude: if the pane is gone or runs a shell, it logs QUIET and exits. It types in two steps: the first word alone, which must appear on the "❯" line, then the rest and Enter. If the first word does not appear (a draft sits on the line, say), it erases only what it typed, logs SKIP and tries again on a later poll. One watchdog runs per slug: a second one finds `.goal/<slug>.watchdog.lock` held and exits.
+**Waking** uses `asyncRewake`: on `SessionStart`, `UserPromptSubmit` and `Stop` a watcher process stays on in the background, and when it exits with code 2 Claude Code hands its message to the agent as hook feedback, in a new turn. While a turn runs or a menu is open, Claude Code holds the message and delivers it as soon as it can. Two more processes stand by, and one takes over when the first one sends or dies.
 
-**Timebox.** Before the deadline, an idle session gets at most one NUDGE per idle stretch (a stretch ends when the session is busy again):
+**No doubt lasts forever.** Each signal can go missing, and then costs one late or extra message, never silence. A turn with no sign of work for `MG_WATCHDOG_STALE_S` seconds gets a message, in case its end was missed. A message that no turn answers is sent again after the same time (the last process left never repeats a nudge: it stays for the closing message).
+
+**After Esc** the session is stopped by the user, and Claude Code itself tells the agent not to go on with the stopped work until the user writes again. The watchdog respects that: until the user's next message it nudges only every `MG_WATCHDOG_STALE_S` seconds. The closing message still comes at the deadline.
+
+**Timebox.** Before the deadline, an idle session gets one NUDGE per idle stretch (a stretch ends when a turn starts), and none in the last minute:
 
 > TIMEBOX-WATCHDOG <now>: <M> min left until the deadline <deadline> (target_by <t>). You are idle: keep improving <deliverable> toward your own target, and end your turn when nothing is in flight.
 
-At or after the deadline it sends exactly one CLOSE: at the first moment the session is not busy on two polls in a row with the prompt visible, or once `--close-wait` seconds have passed since the deadline, busy or not:
+At the deadline it sends one CLOSE: at once when no turn is open, else once `MG_WATCHDOG_CLOSE_WAIT_S` seconds have passed, turn or not:
 
 > TIMEBOX-WATCHDOG <now>: the deadline <deadline> has passed. Stop new work, leave <deliverable> in its best state, run your sealed test once more, then write your closing (what you delivered, the sealed test's result, what is left) and end your turn.
 
-Then it logs QUIET and exits.
+When the turn that opened with it has ended, it logs QUIET and ends; if an API error ended that turn, it sends the message again after `MG_WATCHDOG_IDLE_S`. The times are the ones armed: an edit of the contract does not move the deadline.
 
-**Gate-only.** It reads the gate's log, `.goal/<slug>.gate.jsonl`, from its own START on. Once the latest row's decision is `allow` or `allow-ceiling`, the gate has ended the session: it logs QUIET and exits. Until then, a session that went idle anyway (Claude Code overrode a run of blocks, or a stop got through without the gate) gets at most one NUDGE per idle stretch:
+**Gate-only.** It reads the gate's log, `.goal/<slug>.gate.jsonl`. Once this session's latest row is `allow` or `allow-ceiling`, the gate has ended the session: it logs QUIET and ends. After a `block` row the turn counts as open while the transcript shows that work went on. Until then, a session that went idle anyway (Claude Code overrode a run of blocks, an API error or Esc ended the turn, or a stop got through without the gate) gets one NUDGE per idle stretch:
 
-> GATE-WATCHDOG <now>: the session is idle, but the Stop-hook gate has not let it end. Continue toward done_when in .goal/<slug>.json, and end your turn when every judge passes.
+> GATE-WATCHDOG <now>: You are idle, but the Stop-hook gate has not let the session end. Continue toward done_when in .goal/<slug>.json, and end your turn when every judge passes.
 
-**The log,** `.goal/<slug>.watchdog.log`, has one line per event: `<UTC time> <KIND> <text>`, the time timezone-aware in one token (`YYYY-MM-DDTHH:MM:SS+00:00`), KIND one of START, NUDGE, CLOSE, SKIP, QUIET.
+**The log,** `.goal/<slug>.watchdog.log`, has one line per event: `<UTC time> <KIND> claude <pid>/<start time>: <text>`, the time timezone-aware in one token (`YYYY-MM-DDTHH:MM:SS+00:00`), KIND one of START, NUDGE, CLOSE, QUIET. The watchdog reads it back, so do not edit it during a run.
 
-**Command and flags,** run from the folder holding `.goal/`:
+**Settings,** in seconds, read from the environment the session starts in; `launch-tmux.sh` passes them on when they are set:
 
-```
-python3 -I <this skill's directory>/scripts/watchdog.py <slug> --pane <pane id> [--started] [--socket NAME] [--idle S] [--poll S] [--close-wait S]
-```
+| Variable | Default | Meaning |
+|---|---|---|
+| `MG_WATCHDOG_IDLE_S` | 300 | how long idle before a nudge |
+| `MG_WATCHDOG_STALE_S` | 3600 | how long an open turn with no sign of work, an unanswered message, or a session stopped with Esc may last before it sends (again) |
+| `MG_WATCHDOG_CLOSE_WAIT_S` | 600 | how long the CLOSE waits for a running turn to end |
 
-- `--pane`: the tmux pane id of the Claude session, such as `%3`. `--started`: the session has already been seen working; pass it when you start the watchdog by hand beside a running session.
-- `--idle`: seconds idle before a nudge; default `MG_WATCHDOG_IDLE_S`, else 300. `launch-tmux.sh` passes `MG_WATCHDOG_IDLE_S` on when it is set.
-- `--poll`: seconds between screen reads, default 5. `--close-wait`: seconds the CLOSE waits for an idle moment before it types anyway, default 600.
-- `--socket`: a private tmux server (`tmux -L NAME`); `launch-tmux.sh` passes `MG_TMUX_SOCKET` on when it is set.
-
-**By hand.** Find the pane id with `tmux display-message -p -t goal-<slug>: '#{pane_id}'`, then run the command in a tmux window of its own, so it outlives your shell. With no `python3`, use `uv run --quiet --no-project python -I` in its place. Pass `--started` when the session has already worked, as the commands `launch-tmux.sh` prints do; without it the watchdog waits until it sees the session busy, so beside an idle session it never types. When `launch-tmux.sh` cannot start the campaign, it prints the plain `claude` command and this watchdog command to run instead.
-
-**Limits.** It reads the screen. If a Claude Code release changes "esc to interrupt" or the "❯" prompt, it never finds the session idle and never types: it fails silent, not blind. A hooks-based watchdog would not need the screen: a Notification hook on `idle_prompt` (and `permission_prompt` for dialogs) could tell it when the session waits. That upgrade is not built; it would add hooks to each mode's settings file.
+**Limits.** A menu or a permission dialog left open holds the message until someone closes it: the watchdog never answers one. The `Interrupt` hook needs Claude Code 2.1.335; with an older one `arm-goal.sh` leaves it out and warns, and a turn stopped with Esc counts as open. A session armed by an older make-goal has none of these hooks, and `launch-tmux.sh` refuses it: re-arm first.
 
 ## What to tell the user
 
 At Output steps 4 and 5, in a few lines:
 
 - The start command `arm-goal.sh` printed, verbatim. It runs no `/goal` command: the start line is the first message, as it is.
-- That only **launch** runs the watchdog; recommend it. In timebox mode the watchdog delivers the closing message: without it, the session learns the time only from the TIMEBOX line, at the start and after each compaction. In gate-only mode it only nudges a session that went idle before the gate let it end.
-- After launch: the attach line, the `watchdog` window beside the session (it closes when the watchdog exits; its `.lock` file stays, harmless), and the log, `.goal/<slug>.watchdog.log`.
-- A permission mode that does not ask, such as **launch auto**: the watchdog never types into a dialog, so a session waiting on one gets no nudge and no closing message until someone answers it.
+- The watchdog runs as hooks of the session, with **launch** or the plain command alike; its log is `.goal/<slug>.watchdog.log`. In timebox mode it delivers the closing message. In gate-only mode it only nudges a session that went idle before the gate let it end.
+- After launch: the attach line.
+- A permission mode that does not ask, such as **launch auto**: a permission dialog holds every message, the closing one included, until someone answers it.
 - Gate-only: the stop limit L, and that the session ends at the first stop where every judge passes, or at stop L after a gap report. If the user expected `/goal`, say how to keep it: add an item that names no judge.
 - Timebox: the deadline and `target_by` in UTC, and that the clock started when the files were written.
